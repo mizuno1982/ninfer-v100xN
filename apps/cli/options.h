@@ -43,6 +43,8 @@ struct Options {
     std::uint32_t prefix_cache_tokens = 384000;
     bool volta_long_attention = false;
     bool volta_fast_decode = false;
+    // --bonsai admits the qwen3.8-27b/pq2-ternary (Bonsai PQ2_0 ternary) identity.
+    bool bonsai = false;
     SpeculativeOptions speculative;
     VisionDevice vision_device = VisionDevice::Gpu;
     bool enable_vision  = false;

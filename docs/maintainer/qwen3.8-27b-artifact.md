@@ -83,7 +83,7 @@ identity without a runtime profile flag. Common framing is defined in
 Identity `qwen3.8-27b/pq2-ternary`, filename `qwen3_8_27b_pq2_ternary.ninfer`, is the Bonsai
 2.5 27B checkpoint in its PQ2_0 two-bit ternary form. It is an addition to this target, not a
 change to the identities above, so its admission is an explicit deployment switch: the
-container's environment must carry `IS_BONSAI=1`, and every other identity is served unchanged
+engine must start with the `--bonsai` flag, and every other identity is served unchanged
 without it. Its selected execution domain is SM70 TP1 and TP2, Text with None or MTP. TP4,
 Vision and DFlash are rejected before GPU materialization.
 

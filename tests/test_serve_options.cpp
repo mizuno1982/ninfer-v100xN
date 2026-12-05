@@ -81,6 +81,10 @@ int main() {
     failures += check(parse({"ninfer-serve", "model.ninfer", "--volta-fast-decode"}).volta_fast_decode &&
                           !defaults.volta_fast_decode,
                       "experimental fast decode must be explicit and disabled by default");
+    failures += check(parse({"ninfer-serve", "model.ninfer", "--bonsai"}).bonsai && !defaults.bonsai,
+                      "the --bonsai admission switch must be explicit and disabled by default");
+    failures += check(serve_usage_text("ninfer-serve").find("--bonsai") != std::string::npos,
+                      "serve help omits --bonsai");
     failures += check(defaults.allow_prefix_reuse, "prefix reuse is not enabled by default");
     failures +=
         check(!defaults.preserve_thinking, "thinking history is unexpectedly preserved by default");

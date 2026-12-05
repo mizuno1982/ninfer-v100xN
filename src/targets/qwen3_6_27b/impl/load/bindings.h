@@ -319,7 +319,7 @@ struct ArtifactLoadPlan {
 // binder so each device's arena receives only its own rows/columns.
 ArtifactLoadPlan bind_artifact(artifact::Binder& binder, WeightsProfile weights_profile,
                                qwen3_6::StartupFeatures features, int tp = 1, int pp = 1,
-                               bool map_single_embedding = false);
+                               bool map_single_embedding = false, bool bonsai = false);
 
 struct DensePostMixerPayload {
     Weight gate_up;

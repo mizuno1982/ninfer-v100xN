@@ -129,7 +129,7 @@ Package::LoadPlan Package::plan_load(artifact::Binder& binder, const EngineOptio
     return LoadPlan(std::make_unique<LoadPlan::Impl>(
         weights_profile,
         detail::bind_artifact(binder, weights_profile, qwen3_6::startup_features(options),
-                              options.tp, options.pp, map_single_embedding),
+                              options.tp, options.pp, map_single_embedding, options.bonsai),
         options.tp));
 }
 

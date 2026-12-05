@@ -228,6 +228,7 @@ floating-point rounding and outputs.
 | `--vision-device gpu\|cpu` | visual encoder placement; requires `--vision` for CPU; CPU weights remain in host RAM, final BF16 embeddings upload; may change numerical outputs | `gpu` |
 | `--vision-max-tokens N` | merged visual tokens per prompt and startup Vision reservation, independent of text context (`1..32768`) | `32768` |
 | `--no-cuda-graph` | disable CUDA Graph decode | graphs on |
+| `--bonsai` | admit the `qwen3.8-27b/pq2-ternary` (Bonsai PQ2_0 ternary) identity on SM70 Text with None/MTP; every other identity is unaffected | off |
 | `--no-thinking` | disable thinking in prompt rendering | thinking on |
 | `--thinking-budget N` | cap reasoning tokens and continue with content | unlimited |
 | `--reasoning-effort low\|medium\|xhigh` | select an effort exposed by the loaded chat template | template default |

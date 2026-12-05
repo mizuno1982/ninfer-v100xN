@@ -260,6 +260,15 @@ target_include_directories(ninfer_quasar_load_plan_test PRIVATE
   ${PROJECT_SOURCE_DIR}/src/targets/qwen3_6/export
   ${PROJECT_SOURCE_DIR}/src/targets/qwen3_6_27b/export)
 set_tests_properties(ninfer_quasar_load_plan_test PROPERTIES SKIP_RETURN_CODE 77)
+# The Bonsai PQ2_0 ternary admission contract: rejected without the bonsai engine flag, admitted
+# on TP1/TP2 with it, and its unqualified TP4 width stays rejected.
+ninfer_add_test(ninfer_qwen3_8_27b_pq2_load_plan_test
+  SOURCES targets/qwen3_8_27b/test_pq2_load_plan.cpp
+  LIBRARIES ninfer_engine)
+target_include_directories(ninfer_qwen3_8_27b_pq2_load_plan_test PRIVATE
+  ${PROJECT_SOURCE_DIR}/src/targets/qwen3_6/export
+  ${PROJECT_SOURCE_DIR}/src/targets/qwen3_6_27b/export)
+set_tests_properties(ninfer_qwen3_8_27b_pq2_load_plan_test PROPERTIES SKIP_RETURN_CODE 77)
 ninfer_add_test(ninfer_qwen3_6_27b_sharded_materialization_test
   SOURCES targets/qwen3_6_27b/test_sharded_materialization.cpp
   LIBRARIES ninfer_engine)

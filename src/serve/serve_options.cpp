@@ -126,7 +126,7 @@ std::string serve_usage_text(const char* argv0) {
            "[--default-max-tokens N] [--max-output-tokens N] "
            "[--vision] [--vision-device gpu|cpu] [--vision-max-tokens N] [--no-cuda-graph] [--no-prefix-reuse] "
            "[--vision-api-base-url URL --vision-api-model ID [--vision-api-key KEY]] "
-           "[--lm-head-draft] [--no-thinking] [--thinking-budget N] [--preserve-thinking] [--cors] "
+           "[--lm-head-draft] [--bonsai] [--no-thinking] [--thinking-budget N] [--preserve-thinking] [--cors] "
            "[--temperature F] [--top-p F] [--top-k N] [--min-p F] [--presence-penalty F] "
            "[--frequency-penalty F] [--seed N] [--greedy]\n"
            "       serves OpenAI Responses/Chat Completions and Anthropic Messages endpoints\n"
@@ -135,6 +135,7 @@ std::string serve_usage_text(const char* argv0) {
            "       --volta-fast-decode: experimental QUASAR TP1/TP2/TP4 Text NVFP4 FP32 epilogues and packed MTP W8; output may differ. With --lm-head-draft, TP1 uses the first 65536 artifact proposal rows.\n"
            "       --esp-vectors FILE [--esp-strength F]: experimental QUASAR v3 TP2/TP4 Text residual projection (default off, strength 0.25 with FILE; range (0,1]).\n"
            "       --mtp-adaptive: adapt each MTP request's draft length within --draft-tokens\n"
+           "       --bonsai: admit the qwen3.8-27b/pq2-ternary (Bonsai PQ2_0 ternary) identity on SM70 Text with None/MTP; other identities are unaffected\n"
            "       --ram-kv-window: approximate history retrieval for SM70 27B None/MTP; TP2 PP1 supports concurrency 1..8\n"
            "       TP1/TP2 PP1 CPU Vision uses the complete resident window for media requests\n"
            "       --ram-kv-ratio: context tokens per GPU token (default 1.7); specify 1 with a cap for a fixed window\n"
@@ -374,6 +375,8 @@ ServeOptions parse_serve_options(int argc, char** argv) {
                 parse_nonnegative_int(require_value("--draft-tokens"), "draft-tokens"));
         } else if (arg == "--mtp-adaptive") {
             options.speculative.adaptive_mtp = true;
+        } else if (arg == "--bonsai") {
+            options.bonsai = true;
         } else if (arg == "--max-output-tokens") {
             options.max_output_tokens =
                 parse_nonnegative_int(require_value("--max-output-tokens"), "max-output-tokens");

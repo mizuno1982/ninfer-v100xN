@@ -123,8 +123,8 @@ It registers the published QUASAR v3 container identity, preserves its
 256 NVFP4 parents and FP32 activation divisors, and keeps its W8 vocabulary/MTP and BF16 GDN
 controls and optional W8/BF16 DFlash2 package. The 27B draft window remains at most seven.
 The explicitly requested Bonsai ternary support adds `qwen3.8-27b/pq2-ternary`, restricted to
-SM70 TP1/TP2 Text with None or MTP, and admitted only when the deployment's environment carries
-`IS_BONSAI=1`; the other identities keep their behavior without it. Its 64 main decoder layers
+SM70 TP1/TP2 Text with None or MTP, and admitted only when the engine starts with the `--bonsai`
+flag; the other identities keep their behavior without it. Its 64 main decoder layers
 are PQ2_0 two-bit ternary with a per-128 binary16 scale and a signed-Hadamard rotation of the
 activation, its token embedding and single MTP layer are BF16, and its route is checked against
 an independent FP64 oracle at the registered parent shapes.

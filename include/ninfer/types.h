@@ -186,6 +186,9 @@ struct EngineOptions {
     // use min(max_context, vision_max_tokens), independent of the text context ceiling.
     std::uint32_t vision_max_tokens         = kMaximumVisionTokenBudget;
     bool use_cuda_graph                    = true;
+    // Admission switch for the qwen3.8-27b/pq2-ternary (Bonsai PQ2_0 ternary) identity, set by
+    // the --bonsai front-end flag. Every other identity is unaffected by it.
+    bool bonsai                            = false;
     LoadProgress load_progress;
     // Diagnostic callback on the executor thread after each decode round at max_concurrency.
     // The callback receives elapsed seconds and committed tokens. It must not reenter the Engine.

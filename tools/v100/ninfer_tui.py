@@ -68,6 +68,7 @@ class Profile:
     vision_max_tokens: int = 1024
     greedy: bool = False
     prefix_reuse: bool = True
+    bonsai: bool = False
 
 
 PROFILES = {
@@ -81,9 +82,9 @@ PROFILES = {
     'nvfp4-tp4': Profile('Official NVFP4 / TP4 / MTP3 / 180K', model='nvfp4', tp=4, drafts=3),
     'fp8-tp4': Profile('Native FP8 / TP4 / MTP3 / 180K', model='fp8', tp=4, drafts=3),
     'q4-mtp3': Profile('Q4_K_M / TP2 / MTP3 / 180K', model='q4', chunk=4096, drafts=3),
-    # The Bonsai PQ2_0 ternary identity. It needs IS_BONSAI=1 in the environment; the profile
-    # only carries the serving shape.
-    'bonsai-mtp4': Profile('Bonsai PQ2 / TP2 / MTP4 / 180K', model='bonsai', drafts=4),
+    # The Bonsai PQ2_0 ternary identity; the profile carries the --bonsai admission flag the
+    # engine requires for this identity.
+    'bonsai-mtp4': Profile('Bonsai PQ2 / TP2 / MTP4 / 180K', model='bonsai', drafts=4, bonsai=True),
 }
 
 
@@ -105,6 +106,7 @@ class Settings:
     optimized: bool = True
     long_attention: bool = False
     fast_decode: bool = False
+    bonsai: bool = False
     vision: bool = False
     vision_device: str = 'gpu'
     vision_max_tokens: int = 1024
@@ -157,6 +159,7 @@ class Settings:
         self.adaptive_mtp = preset.adaptive_mtp
         self.optimized, self.long_attention = preset.optimized, preset.long_attention
         self.fast_decode, self.vision = preset.fast_decode, preset.vision
+        self.bonsai = preset.bonsai
         self.vision_max_tokens = preset.vision_max_tokens
         self.greedy, self.prefix_reuse = preset.greedy, preset.prefix_reuse
 
@@ -222,6 +225,7 @@ class Settings:
         args.extend(esp_arguments(self.esp_strength_percent))
         for enabled, flag in ((self.long_attention, '--volta-long-attention'),
                               (self.fast_decode, '--volta-fast-decode'),
+                              (self.bonsai, '--bonsai'),
                               (not self.graphs, '--no-cuda-graph'),
                               (not self.prefix_reuse, '--no-prefix-reuse'),
                               (not self.thinking, '--no-thinking'), (self.greedy, '--greedy'),

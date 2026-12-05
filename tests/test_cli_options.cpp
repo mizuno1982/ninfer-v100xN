@@ -152,6 +152,9 @@ int main() {
               ram.ram_kv.budget_bytes == 32000000000ULL,
           "RAM KV did not separate logical and resident capacity");
     check(parse_cli(base()).ram_kv.gpu_tokens == 0, "RAM KV unexpectedly enabled by default");
+    const auto bonsai = parse_cli(with({"--bonsai"}));
+    check(bonsai.bonsai && !parse_cli(base()).bonsai,
+          "--bonsai did not set the admission switch");
     check_vision_budget();
     if (failures != 0) {
         std::cerr << failures << " CLI option check(s) failed\n";

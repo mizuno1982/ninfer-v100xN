@@ -58,6 +58,9 @@ struct ServeOptions {
     std::uint32_t prefix_cache_tokens = 384000;
     bool volta_long_attention = false;
     bool volta_fast_decode = false;
+    // --bonsai admits the qwen3.8-27b/pq2-ternary (Bonsai PQ2_0 ternary) identity; the engine
+    // rejects that identity unless this is set. Every other identity is unaffected.
+    bool bonsai = false;
     std::string esp_vectors_path;
     std::optional<float> esp_strength;
     SpeculativeOptions speculative;

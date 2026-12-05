@@ -124,7 +124,7 @@ std::string usage_text(const char* argv0) {
            "       [--device N] [--tp 1|2|4] [--pp 1|2] [--pipeline-chunks 1..8] [--devices N,...] [--storage-device N]\n"
            "       [--kv-dtype bf16|int8] [--spec mtp|dflash --draft-tokens N] [--mtp-adaptive]\n"
            "       [--ram-kv-window auto|N] [--ram-kv-ratio R] [--ram-kv-budget-bytes N]\n"
-           "       [--lm-head-draft]\n"
+           "       [--lm-head-draft] [--bonsai]\n"
            "       [--temperature F] [--top-p F] [--top-k N] [--min-p F]\n"
            "       [--presence-penalty F] [--frequency-penalty F] [--seed N] [--greedy]\n"
            "       [--stop-token-id N]... [--stop <text>]... [--reasoning-stop <text>]...\n"
@@ -255,6 +255,8 @@ Options parse_options(int argc, char** argv) {
             options.speculative.draft_tokens = parse_u32(value(arg), "draft-tokens");
         } else if (arg == "--mtp-adaptive") {
             options.speculative.adaptive_mtp = true;
+        } else if (arg == "--bonsai") {
+            options.bonsai = true;
         } else if (arg == "--lm-head-draft") {
             options.speculative.proposal_head = ProposalHead::Optimized;
         } else if (arg == "--raw-output") {

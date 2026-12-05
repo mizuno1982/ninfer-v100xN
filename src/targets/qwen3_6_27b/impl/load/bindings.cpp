@@ -31,13 +31,6 @@ namespace {
 
 using artifact::NumericFormat;
 
-// The ternary (bonsai) identity's admission switch. The deployment sets IS_BONSAI=1 in the
-// container's environment when it serves that model; every other identity is unaffected.
-bool bonsai_support_enabled() {
-    const char* value = std::getenv("IS_BONSAI");
-    return value != nullptr && std::string_view(value) == "1";
-}
-
 bool is_full_layer(std::size_t layer) { return layer >= 3 && (layer - 3) % 4 == 0; }
 
 bool is_early_attention_input(std::size_t layer) {
@@ -963,13 +956,14 @@ ShardPlan plan_for(std::string_view object, int tp, const TextConfig& config,
 
 ArtifactLoadPlan bind_artifact(artifact::Binder& binder, WeightsProfile weights_profile,
 qwen3_6::StartupFeatures features, int tp, int pp,
-                               bool map_single_embedding) {
-    if (weights_profile == WeightsProfile::Qwen38Pq2Ternary && !bonsai_support_enabled()) {
+                               bool map_single_embedding, bool bonsai) {
+    if (weights_profile == WeightsProfile::Qwen38Pq2Ternary && !bonsai) {
         // The ternary route is an explicit addition to this target, not a change to the
-        // identities this package already serves. It is admitted only when the deployment asks
-        // for it, so every other identity keeps its behavior without the operator's attention.
+        // identities this package already serves. It is admitted only when the engine starts
+        // with the --bonsai flag, so every other identity keeps its behavior without the
+        // operator's attention.
         throw std::invalid_argument(
-            "the qwen3.8-27b/pq2-ternary identity requires IS_BONSAI=1 in the environment");
+            "the qwen3.8-27b/pq2-ternary identity requires the --bonsai engine flag");
     }
     if (tp != 1 && tp != 2 && tp != 4) {
         throw std::invalid_argument("qwen3_6_27b: tp must be 1, 2 or 4");
