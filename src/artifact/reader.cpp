@@ -108,6 +108,7 @@ NumericFormat parse_format(std::string_view name) {
     if (name == "FP8_E4M3FN_ROW_BF16S") { return NumericFormat::FP8_E4M3FN_ROW_BF16S; }
     if (name == "FP8_E4M3FN_BLOCK128_BF16S") { return NumericFormat::FP8_E4M3FN_BLOCK128_BF16S; }
     if (name == "GGML_K") { return NumericFormat::GGML_K; }
+    if (name == "PQ2_0_F16S") { return NumericFormat::PQ2_0_F16S; }
     throw ArtifactError("unknown tensor format: " + std::string(name));
 }
 
@@ -118,6 +119,7 @@ StorageLayout parse_layout(std::string_view name) {
     if (name == "row-scale-v1") { return StorageLayout::RowScaleV1; }
     if (name == "blockscale-m128-k128-v1") { return StorageLayout::BlockScaleM128K128V1; }
     if (name == "ggml-k256-v1") { return StorageLayout::GgmlK256V1; }
+    if (name == "pq2-group-k128-v1") { return StorageLayout::Pq2GroupK128V1; }
     throw ArtifactError("unknown tensor layout: " + std::string(name));
 }
 

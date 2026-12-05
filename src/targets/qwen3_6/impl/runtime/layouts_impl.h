@@ -934,20 +934,24 @@ std::unique_ptr<SequencePlanImpl> build_sequence_candidate(const SequencePlannin
             // Measured on 2x RTX 5090 at max_concurrency 8, 8192 context:
             //   tp 1: 20 MiB on the one device        (2.5  MiB per concurrent request)
             //   tp 2: 26 MiB rank 0, 24 MiB rank 1    (3.25 MiB and 3.0 MiB per request)
-            // The tp 2 multiplier is nevertheless raised from 12 to 20 MiB per request, and the
-            // reason is the LOW-concurrency end rather than the measured high end: at
-            // max_concurrency 1 the budget is one multiplier, and an observed one-shot overage of
-            // ~19.9 MiB against a 12 MiB budget on a SINGLE device -- attributed to a late module
-            // load -- is on record. tp 2 doubles that surface, so 12 MiB would be a budget the
-            // measured steady state fits inside and a known transient does not.
+            // The tp 2 per-request figure is nevertheless raised from 12 to 20 MiB, and the reason
+            // is the LOW-concurrency end rather than the measured high end: at max_concurrency 1
+            // the budget is one per-request figure, and an observed one-shot overage of ~19.9 MiB
+            // against a 12 MiB budget on a SINGLE device -- attributed to a late module load -- is
+            // on record. tp 2 doubles that surface, so 12 MiB would be a budget the measured steady
+            // state fits inside and a known transient does not.
             //
             // THE MARGIN IS THINNEST AT max_concurrency 1, which is the likely 1M configuration:
             // the tp 2 per-batch-size eager warm pass in prepare_graphs() only has batch sizes
             // 2..max_concurrency to warm, so at max_concurrency 1 it does nothing and the sole
-            // code-warm pass carries all the module loading -- inside the measurement window. The
-            // budget there is one multiplier, 20 MiB, against a 0.3b-style worst case of ~19.9
-            // MiB: roughly 1 MiB of headroom. Raising this multiplier, not the warm pass, is the
-            // lever if that transient is ever observed at tp 2.
+            // code-warm pass carries all the module loading -- inside the measurement window. At
+            // tp 2 and max_concurrency 1 the budget is one per-request figure against a 0.3b-style
+            // worst case of ~19.9 MiB: roughly 1 MiB of headroom. Raising that figure, not the
+            // warm pass, is the lever if this transient is ever observed at tp 2.
+            //
+            // The figure itself belongs to the family: how the ordinary topology's graphs are
+            // bounded is the family's business. A profile whose graph holds more nodes than
+            // the fused-quantization routes scales that figure below.
             const std::uint64_t per_batch = impl->tp * impl->pp > 1 ? 20ULL * kMiB : 12ULL * kMiB;
             impl->graph_allowance_bytes =
                 checked_mul(per_batch, impl->max_concurrency, "ordinary exact-b graph allowance");
@@ -989,6 +993,14 @@ std::unique_ptr<SequencePlanImpl> build_sequence_candidate(const SequencePlannin
                                 "DFlash exact-b graph allowance");
             }
         }
+        // A profile whose graphs hold more nodes than the fused-quantization routes needs a
+        // proportionally larger reservation. The node count is a property of the package's
+        // execution leaves, so the package supplies the factor.
+        impl->graph_allowance_bytes = checked_mul(
+            impl->graph_allowance_bytes,
+            Variant::graph_preparation_allowance_factor(impl->weights_profile,
+                                                        impl->tp * impl->pp > 1),
+            "profile graph allowance");
         if (impl->tp == 4) {
             // Four-rank event/copy topology also contributes to rank 0's driver residency.
             // At C=1, 4096 capacity, SM70 MTP3 consumed 26 MiB versus the TP2 24 MiB bound.

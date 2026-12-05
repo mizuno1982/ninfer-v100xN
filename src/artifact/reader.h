@@ -31,6 +31,7 @@ enum class NumericFormat {
     FP8_E4M3FN_ROW_BF16S,
     GGML_K,
     FP8_E4M3FN_BLOCK128_BF16S,
+    PQ2_0_F16S,
 };
 
 enum class StorageLayout {
@@ -40,6 +41,7 @@ enum class StorageLayout {
     RowScaleV1,
     GgmlK256V1,
     BlockScaleM128K128V1,
+    Pq2GroupK128V1,
 };
 
 enum class ResourceEncoding {
@@ -112,6 +114,20 @@ struct Fp8BlockGeometry {
     std::uint64_t encoded_bytes;
 };
 Fp8BlockGeometry fp8_block_geometry(NumericFormat format, std::span<const std::uint64_t> shape);
+
+struct Pq2Geometry {
+    std::uint64_t rows             = 0;
+    std::uint64_t columns          = 0;
+    std::uint64_t groups_per_row   = 0;
+    std::uint64_t code_plane_bytes = 0;
+    std::uint64_t scale_plane_offset = 0;
+    std::uint64_t scale_plane_bytes  = 0;
+    std::uint64_t sign_plane_offset  = 0;
+    std::uint64_t sign_plane_bytes   = 0;
+    std::uint64_t encoded_bytes      = 0;
+};
+
+Pq2Geometry pq2_geometry(NumericFormat format, std::span<const std::uint64_t> shape);
 
 // --- Tensor slicing (TP2 sharded materialization) ---------------------------------------------
 //

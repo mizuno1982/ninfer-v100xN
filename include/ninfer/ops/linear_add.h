@@ -142,4 +142,23 @@ void linear_add_row_parallel(std::span<const Tensor> x, std::span<const Weight> 
                              std::span<const Tensor> staging, const ExecutionContext& ec,
                              const PeerEvents& events);
 
+// PQ2_0 dedicated row-parallel route for the mlp/down TP2 halves. Each (5120,8704) shard
+// straddles Hadamard block 8 of the parent K = 17408 (8704 = 8.5 blocks), so the signed
+// Hadamard rotation must span the full parent K and every rank needs its peer's input half --
+// impossible for the generic row-parallel path, whose ranks only ever see their own K half.
+// The route: each rank transposes its x half into [t,k] (dim-0 fastest) so the collective can
+// stack along K, one allgather_rows gives every rank the full [t,17408] input, a second
+// transpose restores the dim-0-fastest [17408,t] layout the rotation and the band GEMM read,
+// each rank rotates the full parent with its shard's full-parent sign plane and GEMMs its band
+// (A pointer offset 8704*rank into the shared xhat), rank 0 folds the replicated residual
+// exactly once and rank 1 overwrites its copy, and one allreduce_sum (optionally fused
+// rmsnorm) publishes the full residual. A16Only; the shape (5120,8704) at TP width 2 is the
+// only admitted profile; every rank needs an SM70 workspace.
+void pq2_linear_add_row_parallel(std::span<const Tensor> x, std::span<const Weight> w,
+                                 std::span<const Tensor> residual,
+                                 std::span<const Tensor> staging, LinearPolicy policy,
+                                 std::span<WorkspaceArena* const> workspace,
+                                 const ExecutionContext& ec, const PeerEvents& events,
+                                 const ReplicatedRmsNorm* norm = nullptr);
+
 } // namespace ninfer::ops

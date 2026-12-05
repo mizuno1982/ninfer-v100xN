@@ -9,6 +9,7 @@
 #include "ops/linear/fp8/fp8_format.h"
 #include "ops/linear/linear_dispatch.h" // detail-free validate_linear_semantics / dispatch_linear
 #include "ops/linear/ggml_k/ggml_k.h"
+#include "ops/linear/pq2/pq2_dispatch.h"
 #include "ops/linear/nvfp4/nvfp4_config.h"
 #include "ops/linear/nvfp4/nvfp4_format.h"
 #include "ops/linear_add/bf16/bf16_linear_add_plan.h"
@@ -110,6 +111,24 @@ void dispatch_linear_add(const Tensor& x, const Weight& w, Tensor& residual_out,
 
     if (w.qtype == QType::GGML_K) {
         detail::ggml_k_project_split(x, w, &residual_out, 1, true, stream, false, ws);
+        return;
+    }
+    if (w.qtype == QType::PQ2_0_F16S) {
+        // A16-only ternary route: one hadamard rotation plus a fused-dequant GEMM into a BF16
+        // image, then the qualified residual_add (see pq2_project_split). The shape gate mirrors
+        // the capacity gate below; the straddling (5120,8704) mlp/down half executes through
+        // pq2_linear_add_row_parallel and only ever reaches this branch as a defined rejection
+        // (its rotation launch requires K a multiple of 1024).
+        if (policy != LinearPolicy::A16Only) {
+            throw std::invalid_argument("PQ2_0 linear_add admits only A16");
+        }
+        if (w.n != 5120 || (w.k != 6144 && w.k != 17408 && w.k != 3072 && w.k != 8704)) {
+            throw std::invalid_argument("linear_add: unsupported PQ2_0 shape");
+        }
+        if (!ws) {
+            throw std::invalid_argument("linear_add: PQ2_0 requires a workspace");
+        }
+        detail::pq2_project_split(x, w, &residual_out, 1, true, stream, ws);
         return;
     }
     if (w.qtype == QType::BF16_CTRL) {
@@ -253,6 +272,26 @@ std::size_t linear_add_workspace_capacity_bytes(QType qtype, std::int32_t output
     if (qtype == QType::GGML_K) {
         return linear_workspace_capacity_bytes(qtype, output_rows, input_rows, policy,
                                                 min_tokens, max_tokens);
+    }
+    if (qtype == QType::PQ2_0_F16S) {
+        // Every PQ2_0 residual route materializes the rotation/GEMM transient
+        // (pq2_linear_workspace_bytes) and then adds one BF16 [N,T] image for the fused
+        // residual_add of pq2_project_split; the straddling (5120,8704) mlp/down half instead
+        // needs the full per-rank gather/transpose/rotate chain of pq2_linear_add_row_parallel.
+        if (policy != LinearPolicy::A16Only) {
+            throw std::invalid_argument("PQ2_0 linear_add workspace requires A16");
+        }
+        if (output_rows != 5120 || (input_rows != 6144 && input_rows != 17408 &&
+                                    input_rows != 3072 && input_rows != 8704)) {
+            throw std::invalid_argument("linear_add workspace: unsupported PQ2_0 profile");
+        }
+        if (input_rows != 8704) {
+            return detail::pq2_linear_workspace_bytes(output_rows, input_rows, min_tokens,
+                                                       max_tokens) +
+                   static_cast<std::size_t>(output_rows) * static_cast<std::size_t>(max_tokens) * 2;
+        }
+        return detail::pq2_straddle_workspace_bytes(output_rows, input_rows, min_tokens,
+                                                     max_tokens);
     }
     if (qtype == QType::BF16_CTRL) {
         if (policy != LinearPolicy::A16Only) {
@@ -404,7 +443,8 @@ void issue_fused_rank(const Tensor& x, const Weight& w, Tensor& residual, Tensor
         return;
     }
     if (w.qtype == QType::GGML_K || w.qtype == QType::NVFP4 || w.qtype == QType::Q5G64_F16S ||
-        w.qtype == QType::FP8_E4M3FN_ROW_BF16S || w.qtype == QType::FP8_E4M3FN_BLOCK128_BF16S) {
+        w.qtype == QType::FP8_E4M3FN_ROW_BF16S || w.qtype == QType::FP8_E4M3FN_BLOCK128_BF16S ||
+        w.qtype == QType::PQ2_0_F16S) {
         // FP8 reaches here through the same "shape alone selects the route" widening as NVFP4/Q5:
         // dispatch_linear_add's FP8 branch (above) already admits the tp2 row-shard extents, and
         // its own fp8_linear_add_dispatch resolves the halved-K geometry via resolve_fp8_problem.
@@ -499,6 +539,17 @@ void linear_add_row_parallel(std::span<const Tensor> x, std::span<const Weight> 
     validate_add_split_pair(x, w, ec);
     validate_add_split_widths(residual, staging, workspace, ec, events);
     validate_add_split_residency(x, w, residual, ec);
+
+    // The mlp/down TP2 halves (K = 8704 = 8.5 Hadamard blocks) straddle parent block 8, so the
+    // signed rotation must span the full parent K = 17408: the generic path below only ever
+    // sees one rank's K half, hence the dedicated route (full-parent allgather, full-parent
+    // sign plane, band GEMM).
+    if (policy == LinearPolicy::A16Only && w[0].qtype == QType::PQ2_0_F16S &&
+        w[0].k % 1024 != 0) {
+        pq2_linear_add_row_parallel(x, w, residual, staging, policy, workspace, ec, events,
+                                    norm);
+        return;
+    }
 
 #ifdef NINFER_VOLTA_BUILD
     bool published_tp4 = ec.device_count == 4 && policy == LinearPolicy::A16Only &&
@@ -675,6 +726,107 @@ void ggml_k_gdn_output(std::span<const Tensor> x, std::span<const Weight> w,
                                      ec.dev[rank]->stream, true, workspace[rank]);
     });
     allreduce_sum(residual, staging, ec, events);
+}
+
+void pq2_linear_add_row_parallel(std::span<const Tensor> x, std::span<const Weight> w,
+                                 std::span<const Tensor> residual,
+                                 std::span<const Tensor> staging, LinearPolicy policy,
+                                 std::span<WorkspaceArena* const> workspace,
+                                 const ExecutionContext& ec, const PeerEvents& events,
+                                 const ReplicatedRmsNorm* norm) {
+    validate_policy(policy);
+    if (policy != LinearPolicy::A16Only) {
+        throw std::invalid_argument("pq2_linear_add_row_parallel admits only A16");
+    }
+    validate_add_split_pair(x, w, ec);
+    validate_add_split_widths(residual, staging, workspace, ec, events);
+    validate_add_split_residency(x, w, residual, ec);
+#ifdef NINFER_VOLTA_BUILD
+    for (int rank = 0; rank < ec.device_count; ++rank) {
+        const auto slot = static_cast<std::size_t>(rank);
+        if (ec.dev[slot]->sm() != 70 || workspace[slot] == nullptr) {
+            throw std::invalid_argument(
+                "pq2_linear_add_row_parallel: requires SM70 per-rank workspaces");
+        }
+        if (w[rank].qtype != QType::PQ2_0_F16S || w[rank].layout != QuantLayout::Pq2Group128 ||
+            w[rank].qdata == nullptr || w[rank].scales == nullptr || w[rank].signs == nullptr ||
+            w[rank].n != 5120 || w[rank].k != 8704) {
+            throw std::invalid_argument(
+                "pq2_linear_add_row_parallel: requires the (5120,8704) PQ2_0 mlp/down halves");
+        }
+        const int t = x[0].ne[1];
+        require_tensor(x[rank], DType::BF16, 8704, t, "x");
+        require_tensor(residual[rank], DType::BF16, 5120, t, "residual");
+    }
+    const std::int32_t t        = x[0].ne[1];
+    const std::int32_t k_shard  = 8704;
+    const std::int32_t k_parent = 17408;
+    // Phase 1: each rank transposes its half into [t,k] (dim-0 fastest) so the collective can
+    // stack along K.
+    std::array<Tensor, kMaximumExecutionDevices> xT{};
+    std::array<Tensor, kMaximumExecutionDevices> full{};
+    detail::for_each_rank(ec, [&](int rank) {
+        const auto slot = static_cast<std::size_t>(rank);
+        WorkspaceArena& ws = *workspace[slot];
+        auto scope         = ws.scope();
+        xT[rank] = ws.alloc(DType::BF16, {t, k_shard});
+        detail::launch_pq2_transpose(static_cast<const __nv_bfloat16*>(x[rank].data),
+                                     static_cast<__nv_bfloat16*>(xT[rank].data), k_shard, t,
+                                     ec.dev[slot]->stream);
+        full[rank] = ws.alloc(DType::BF16, {t, k_parent});
+    });
+    allgather_rows(std::span(full).first(ec.device_count), std::span(xT).first(ec.device_count),
+                   ec, events);
+    // Phase 2: every rank holds the full parent input; restore the dim-0-fastest [17408,t]
+    // layout, rotate with the rank's full-parent sign plane, and GEMM the rank's band.
+    std::array<Tensor, kMaximumExecutionDevices> xhat_src{};
+    std::array<Tensor, kMaximumExecutionDevices> xhat{};
+    std::array<Tensor, kMaximumExecutionDevices> target{};
+    detail::for_each_rank(ec, [&](int rank) {
+        const auto slot = static_cast<std::size_t>(rank);
+        WorkspaceArena& ws = *workspace[slot];
+        auto scope         = ws.scope();
+        const cudaStream_t stream = ec.dev[slot]->stream;
+        xhat_src[rank] = ws.alloc(DType::BF16, {k_parent, t});
+        detail::launch_pq2_transpose(static_cast<const __nv_bfloat16*>(full[rank].data),
+                                     static_cast<__nv_bfloat16*>(xhat_src[rank].data), t,
+                                     k_parent, stream);
+        xhat[rank] = ws.alloc(DType::FP16, {k_parent, t});
+        detail::launch_pq2_hadamard(static_cast<const __nv_bfloat16*>(xhat_src[rank].data),
+                                    static_cast<const std::int8_t*>(w[rank].signs),
+                                    static_cast<__half*>(xhat[rank].data), k_parent, t, stream);
+        Tensor res = residual[rank];
+        if (rank == 0) {
+            Tensor out = ws.alloc(DType::BF16, {5120, t});
+            detail::launch_pq2_volta_mma(static_cast<const __half*>(xhat[rank].data) +
+                                              k_shard * static_cast<std::int32_t>(rank),
+                                          k_parent, w[rank], out, ws, stream);
+            residual_add(out, res, stream);
+            target[rank] = residual[rank];
+        } else {
+            detail::launch_pq2_volta_mma(static_cast<const __half*>(xhat[rank].data) +
+                                              k_shard * static_cast<std::int32_t>(rank),
+                                          k_parent, w[rank], res, ws, stream);
+            target[rank] = residual[rank];
+        }
+    });
+    if (norm != nullptr) {
+        allreduce_sum_rmsnorm(std::span(target).first(ec.device_count), staging, *norm, ec,
+                              events);
+    } else {
+        allreduce_sum(std::span(target).first(ec.device_count), staging, ec, events);
+    }
+#else
+    (void)x;
+    (void)w;
+    (void)residual;
+    (void)staging;
+    (void)workspace;
+    (void)ec;
+    (void)events;
+    (void)norm;
+    throw std::invalid_argument("pq2_linear_add_row_parallel requires the SM70 build");
+#endif
 }
 
 } // namespace ninfer::ops

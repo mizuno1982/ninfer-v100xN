@@ -527,6 +527,11 @@ ninfer_add_linear_test(ninfer_linear_fp8_a8_test ops/linear/test_fp8_a8.cpp)
 ninfer_add_op_test(ninfer_linear_bf16_a16_test
   SOURCES ops/linear/test_bf16_a16.cpp
   LIBRARIES ninfer_ops)
+# The PQ2_0 ternary route: the signed-Hadamard rotation and the fused-dequant GEMM against an
+# independent FP64 oracle at the profile's registered parent shapes.
+ninfer_add_op_test(ninfer_linear_pq2_test
+  SOURCES ops/test_linear_pq2.cpp
+  LIBRARIES ninfer_ops)
 ninfer_add_op_test(ninfer_attn_input_proj_test
   SOURCES ops/test_attn_input_proj.cpp
   LIBRARIES ninfer_ops)

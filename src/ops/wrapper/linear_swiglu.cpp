@@ -263,6 +263,10 @@ void validate_swiglu_column_rank_semantics(const Tensor& x, const Weight& w, con
         (void)linear_workspace_capacity_bytes(w.qtype, w.n, w.k, policy, t, t);
         return;
     }
+    if (w.qtype == QType::PQ2_0_F16S) {
+        (void)linear_workspace_capacity_bytes(w.qtype, w.n, w.k, policy, t, t);
+        return;
+    }
 
     if (w.qtype == QType::W8G32_F16S) {
         if (sm != 70 || (tp != 4 && tp != 2) || t != 1 || policy != LinearPolicy::A16Only ||
@@ -348,7 +352,7 @@ void q4_column_parallel_rank(const Tensor& x, const Weight& w, Tensor& out,
     auto scope                  = workspace->scope();
     const Tensor materialized   = workspace->alloc(DType::BF16, {w.n, x.ne[1]}, 256);
     Tensor projected            = materialized;
-    if (w.qtype == QType::GGML_K) {
+    if (w.qtype == QType::GGML_K || w.qtype == QType::PQ2_0_F16S) {
         linear(x, w, projected, LinearPolicy::A16Only, *workspace, stream);
     } else {
         linear(x, w, projected, stream);
@@ -361,7 +365,7 @@ void q4_column_parallel_rank(const Tensor& x, const Weight& w, Tensor& out,
 std::size_t q4_column_parallel_workspace_bytes(QType qtype, std::int32_t max_tokens) {
     WorkspaceLayoutBuilder layout;
     (void)layout.alloc(DType::BF16, {kShardGateUpRows, max_tokens}, 256);
-    if (qtype == QType::GGML_K) {
+    if (qtype == QType::GGML_K || qtype == QType::PQ2_0_F16S) {
         const std::size_t linear_bytes = linear_workspace_capacity_bytes(
             qtype, kShardGateUpRows, 5120, LinearPolicy::A16Only, 1, max_tokens);
         if (linear_bytes != 0) { (void)layout.alloc_bytes(linear_bytes); }
@@ -428,8 +432,8 @@ std::size_t linear_swiglu_column_parallel_workspace_capacity_bytes(QType qtype, 
         return 0;
     }
 #endif
-    if (qtype == QType::Q4G64_F16S || qtype == QType::GGML_K) {
-        if (tp != 2) { throw std::invalid_argument("Q4/GGML_K SwiGLU admits only TP2"); }
+    if (qtype == QType::Q4G64_F16S || qtype == QType::GGML_K || qtype == QType::PQ2_0_F16S) {
+        if (tp != 2) { throw std::invalid_argument("Q4/GGML_K/PQ2 SwiGLU admits only TP2"); }
         if (policy != LinearPolicy::A16Only) {
             throw std::invalid_argument(
                 "linear_swiglu column-parallel workspace: Q4 admits only A16");

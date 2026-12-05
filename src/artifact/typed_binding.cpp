@@ -30,6 +30,8 @@ StorageLayout storage_layout_for(NumericFormat format) {
         return StorageLayout::BlockScaleM128K128V1;
     case NumericFormat::GGML_K:
         return StorageLayout::GgmlK256V1;
+    case NumericFormat::PQ2_0_F16S:
+        return StorageLayout::Pq2GroupK128V1;
     }
     throw std::logic_error("unhandled numeric format");
 }
@@ -58,6 +60,8 @@ QType qtype_for(NumericFormat format) {
         return QType::FP8_E4M3FN_BLOCK128_BF16S;
     case NumericFormat::GGML_K:
         return QType::GGML_K;
+    case NumericFormat::PQ2_0_F16S:
+        return QType::PQ2_0_F16S;
     }
     throw std::logic_error("unhandled numeric format");
 }
@@ -261,6 +265,34 @@ Weight materialized_weight(const MaterializedArtifact& materialized, ObjectHandl
         out.n = out.shape[0] = out.padded_shape[0] = rows;
         out.k = out.shape[1] = out.padded_shape[1] = columns;
         out.ndim = 2;
+        return out;
+    }
+    if (format == NumericFormat::PQ2_0_F16S) {
+        const std::array<std::uint64_t, 2> shape{
+            static_cast<std::uint64_t>(rows), static_cast<std::uint64_t>(columns)};
+        const auto geometry = pq2_geometry(format, shape);
+        require_placement_bytes(materialized, handle, device, geometry.encoded_bytes);
+        Weight out{};
+        out.payload = materialized.device_data(handle, device);
+        // A straddling column shard (the mlp/down TP2 halves) carries the full parent sign
+        // plane, so the placed buffer can be larger than this shape's local geometry; the
+        // sign offset is the same either way.
+        out.payload_bytes = materialized.device_bytes(handle, device);
+        out.qdata = out.payload;
+        out.scales = static_cast<const std::byte*>(out.payload) + geometry.scale_plane_offset;
+        out.signs  = static_cast<const std::byte*>(out.payload) + geometry.sign_plane_offset;
+        out.qtype = QType::PQ2_0_F16S;
+        out.layout = QuantLayout::Pq2Group128;
+        out.group = out.group_size = 128;
+        out.ndim = 2;
+        out.n = out.shape[0] = out.padded_shape[0] = rows;
+        out.k = out.shape[1] = out.padded_shape[1] = columns;
+        out.scale_dtype = DType::FP16;
+        out.scale_ne[0] = columns / 128;
+        out.scale_ne[1] = rows;
+        out.scale_nb[0] = 2;
+        out.scale_nb[1] = (columns / 128) * 2;
+        out.scale_nb[2] = out.scale_nb[3] = geometry.scale_plane_bytes;
         return out;
     }
     if (format == NumericFormat::NVFP4) {

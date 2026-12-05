@@ -21,6 +21,7 @@
 #ifdef NINFER_VOLTA_BUILD
 #include "ops/linear/nvfp4/nvfp4_launch.h"
 #endif
+#include "ops/linear/pq2/pq2_dispatch.h"
 
 #include <algorithm>
 #include <array>
@@ -314,6 +315,21 @@ void project_ggml_k(const Tensor& x, const Weight& weight, const Tensor& qkv,
     detail::ggml_k_project_split(x, weight, outputs, 2, false, stream, false, workspace);
 }
 
+void require_pq2_parent(const Weight& weight, std::int32_t rows, LinearPolicy policy) {
+    if (policy != LinearPolicy::A16Only || weight.qtype != QType::PQ2_0_F16S ||
+        weight.layout != QuantLayout::Pq2Group128 || weight.n != rows || weight.k != 5120 ||
+        weight.ndim != 2 || weight.qdata == nullptr || weight.scales == nullptr ||
+        weight.signs == nullptr) {
+        throw std::invalid_argument("gdn_input_proj: invalid PQ2_0 parent or policy");
+    }
+}
+
+void project_pq2(const Tensor& x, const Weight& weight, const Tensor& qkv, const Tensor& z,
+                 cudaStream_t stream, WorkspaceArena* workspace = nullptr) {
+    const Tensor outputs[]{qkv, z};
+    detail::pq2_project_split(x, weight, outputs, 2, false, stream, workspace);
+}
+
 void dispatch_single_parent(const Tensor& x, const Weight& weight, Tensor& qkv, Tensor& z,
                             LinearPolicy policy, WorkspaceArena* workspace, cudaStream_t stream) {
     validate_policy(policy);
@@ -327,6 +343,16 @@ void dispatch_single_parent(const Tensor& x, const Weight& weight, Tensor& qkv, 
         require_matrix(z, 6144, cols, "z");
         require_single_parent_nonoverlap(x, qkv, z);
         project_ggml_k(x, weight, qkv, z, stream, workspace);
+        return;
+    }
+
+    if (weight.qtype == QType::PQ2_0_F16S) {
+        require_pq2_parent(weight, 16384, policy);
+        require_matrix(x, 5120, cols, "x");
+        require_matrix(qkv, 10240, cols, "qkv");
+        require_matrix(z, 6144, cols, "z");
+        require_single_parent_nonoverlap(x, qkv, z);
+        project_pq2(x, weight, qkv, z, stream, workspace);
         return;
     }
 
@@ -479,6 +505,28 @@ void dispatch_single_parent_snapshot(const Tensor& x, const Weight& weight,
             query, key, value, z, 2048, 2048, 6144, geometry, workspace, stream,
             [&](const Tensor& x_flat, Tensor& projected, Tensor& z_flat) {
                 project_ggml_k(x_flat, weight, projected, z_flat, stream, &workspace);
+            });
+        return;
+    }
+
+    if (weight.qtype == QType::PQ2_0_F16S) {
+        constexpr const char* op = "gdn_input_proj_conv_snapshot";
+        require_pq2_parent(weight, 16384, policy);
+        const ConvGeometry geometry = require_snapshot_input(x, 5120);
+        require_snapshot_operands(conv_weight, conv_states, valid_columns, initial_state_slots,
+                                  snapshot_base_slots, 10240, geometry);
+        require_conv_tensor(query, 2048, geometry.width, geometry.batch, op, "query");
+        require_conv_tensor(key, 2048, geometry.width, geometry.batch, op, "key");
+        require_conv_tensor(value, 6144, geometry.width, geometry.batch, op, "value");
+        require_conv_tensor(z, 6144, geometry.width, geometry.batch, op, "z");
+        require_snapshot_nonoverlap(x, conv_weight, conv_states, valid_columns,
+                                   initial_state_slots, snapshot_base_slots, query, key, value, z,
+                                   workspace);
+        compose_batched_snapshot(
+            x, conv_weight, conv_states, valid_columns, initial_state_slots, snapshot_base_slots,
+            query, key, value, z, 2048, 2048, 6144, geometry, workspace, stream,
+            [&](const Tensor& x_flat, Tensor& projected, Tensor& z_flat) {
+                project_pq2(x_flat, weight, projected, z_flat, stream, &workspace);
             });
         return;
     }
@@ -652,6 +700,27 @@ void dispatch_single_parent_record(const Tensor& x, const Weight& weight, const 
                        conv_record, query, key, value, z, geometry, workspace, stream,
                        [&](const Tensor& x_flat, Tensor& record_flat, Tensor& z_flat) {
                            project_ggml_k(x_flat, weight, record_flat, z_flat, stream, &workspace);
+                       });
+        return;
+    }
+
+    if (weight.qtype == QType::PQ2_0_F16S) {
+        constexpr const char* op = "gdn_input_proj_conv_record";
+        require_pq2_parent(weight, 16384, policy);
+        const ConvGeometry geometry = require_record_input(x, 5120);
+        require_record_operands(conv_weight, conv_states, valid_columns, initial_state_slots,
+                                10240, geometry);
+        require_conv_tensor(conv_record, 10240, geometry.width, geometry.batch, op, "conv record");
+        require_conv_tensor(query, 2048, geometry.width, geometry.batch, op, "query");
+        require_conv_tensor(key, 2048, geometry.width, geometry.batch, op, "key");
+        require_conv_tensor(value, 6144, geometry.width, geometry.batch, op, "value");
+        require_conv_tensor(z, 6144, geometry.width, geometry.batch, op, "z");
+        require_record_nonoverlap(x, conv_weight, conv_states, valid_columns, initial_state_slots,
+                                 conv_record, query, key, value, z, workspace);
+        compose_record(x, conv_weight, conv_states, valid_columns, initial_state_slots,
+                       conv_record, query, key, value, z, geometry, workspace, stream,
+                       [&](const Tensor& x_flat, Tensor& record_flat, Tensor& z_flat) {
+                           project_pq2(x_flat, weight, record_flat, z_flat, stream, &workspace);
                        });
         return;
     }
@@ -838,6 +907,19 @@ std::size_t gdn_input_proj_workspace_capacity_bytes(QType parent_qtype, std::int
     if (min_tokens <= 0 || max_tokens < min_tokens) {
         throw std::invalid_argument("gdn_input_proj workspace: invalid token interval");
     }
+    // PQ2_0 runs the parent as two row bands [qkv 10240 | z 6144] sharing one rotated
+    // activation, so capacity is the widest band's own xhat + split-K accumulator, not the
+    // parent's single-GEMM figure.
+    if (parent_qtype == QType::PQ2_0_F16S && parent_rows == 16384 && input_rows == 5120 &&
+        policy == LinearPolicy::A16Only) {
+        std::size_t cap = 0;
+        for (std::int32_t band : {10240, 6144}) {
+            cap = std::max(cap,
+                           detail::pq2_linear_workspace_bytes(band, input_rows, min_tokens,
+                                                              max_tokens));
+        }
+        return cap;
+    }
     if ((parent_qtype == QType::GGML_K || parent_qtype == QType::FP8_E4M3FN_BLOCK128_BF16S) && parent_rows == 16384 && input_rows == 5120 &&
         policy == LinearPolicy::A16Only) {
         return linear_workspace_capacity_bytes(parent_qtype, parent_rows, input_rows, policy,
@@ -951,6 +1033,17 @@ std::size_t gdn_input_proj_conv_snapshot_workspace_capacity_bytes(
     std::int32_t batch_size, std::int32_t min_width, std::int32_t max_width) {
     validate_policy(policy);
     require_snapshot_capacity_domain(batch_size, min_width, max_width);
+    if (parent_qtype == QType::PQ2_0_F16S && parent_rows == 16384 && input_rows == 5120 &&
+        policy == LinearPolicy::A16Only) {
+        std::size_t projection = 0;
+        for (std::int32_t band : {10240, 6144}) {
+            projection = std::max(projection,
+                                  detail::pq2_linear_workspace_bytes(band, input_rows,
+                                                                     batch_size * min_width,
+                                                                     batch_size * max_width));
+        }
+        return composed_snapshot_capacity(10240, batch_size * max_width, projection);
+    }
     if ((parent_qtype == QType::GGML_K || parent_qtype == QType::FP8_E4M3FN_BLOCK128_BF16S) && parent_rows == 16384 && input_rows == 5120 &&
         policy == LinearPolicy::A16Only) {
         const std::size_t projection = linear_workspace_capacity_bytes(
@@ -1014,6 +1107,18 @@ std::size_t gdn_input_proj_conv_record_workspace_capacity_bytes(
     std::int32_t batch_size, std::int32_t min_width, std::int32_t max_width) {
     validate_policy(policy);
     require_record_capacity_domain(batch_size, min_width, max_width);
+    if (parent_qtype == QType::PQ2_0_F16S && parent_rows == 16384 && input_rows == 5120 &&
+        policy == LinearPolicy::A16Only) {
+        // compose_record's project_pq2 writes directly into the caller's conv_record, so only
+        // the projection's own transient (xhat + band split-K accumulator) is reported.
+        std::size_t cap = 0;
+        for (std::int32_t band : {10240, 6144}) {
+            cap = std::max(cap, detail::pq2_linear_workspace_bytes(
+                                    band, input_rows, batch_size * min_width,
+                                    batch_size * max_width));
+        }
+        return cap;
+    }
     if ((parent_qtype == QType::GGML_K || parent_qtype == QType::FP8_E4M3FN_BLOCK128_BF16S) && parent_rows == 16384 && input_rows == 5120 &&
         policy == LinearPolicy::A16Only) {
         return linear_workspace_capacity_bytes(parent_qtype, parent_rows, input_rows, policy,
@@ -1251,6 +1356,8 @@ void project_fused_shard(const Tensor& x, const Weight& w, Tensor& qkv, Tensor& 
                                      1536 * element, x.ne[1], cudaMemcpyDeviceToDevice, stream));
     } else if (w.qtype == QType::GGML_K) {
         project_ggml_k(x, w, qkv, z, stream, workspace);
+    } else if (w.qtype == QType::PQ2_0_F16S) {
+        project_pq2(x, w, qkv, z, stream, workspace);
     } else if (w.qtype == QType::NVFP4) {
         detail::nvfp4_gdn_input_dispatch_shard(x, w, qkv, z, policy, workspace, stream);
     } else {
@@ -1276,6 +1383,8 @@ void validate_fused_column_rank_semantics(const Tensor& x, const Weight& w, cons
         detail::validate_fp8_block_weight(w);
     } else if (w.qtype == QType::GGML_K) {
         require_ggml_k_parent(w, kShardFusedRows, policy);
+    } else if (w.qtype == QType::PQ2_0_F16S) {
+        require_pq2_parent(w, kShardFusedRows, policy);
     } else if (w.qtype == QType::NVFP4) {
         if (policy != LinearPolicy::A16Only && policy != LinearPolicy::AllowA4) {
             throw std::invalid_argument(
@@ -1390,6 +1499,18 @@ std::size_t gdn_input_proj_column_parallel_workspace_capacity_bytes(QType qtype,
         max_tokens >= min_tokens) {
         return linear_workspace_capacity_bytes(qtype, kShardFusedRows, kShardHidden, policy,
                                                min_tokens, max_tokens);
+    }
+    // PQ2_0 shard GEMM bands [qkv 5120 | z 3072] share one rotated activation; capacity is the
+    // widest band's own xhat + split-K accumulator, not the fused parent's single-GEMM figure.
+    if (qtype == QType::PQ2_0_F16S && policy == LinearPolicy::A16Only && min_tokens > 0 &&
+        max_tokens >= min_tokens) {
+        std::size_t cap = 0;
+        for (std::int32_t band : {kShardQkvRows, kShardZRows}) {
+            cap = std::max(cap,
+                           detail::pq2_linear_workspace_bytes(band, kShardHidden, min_tokens,
+                                                              max_tokens));
+        }
+        return cap;
     }
     // Quantized-activation scratch keeps the same K; wide SM70 NVFP4 A16 also depends on N.
     if (qtype == QType::NVFP4) {
@@ -1578,6 +1699,8 @@ void validate_fused_shard_weight(const Weight& w, LinearPolicy policy, const cha
         detail::validate_fp8_block_weight(w);
     } else if (w.qtype == QType::GGML_K) {
         require_ggml_k_parent(w, kShardFusedRows, policy);
+    } else if (w.qtype == QType::PQ2_0_F16S) {
+        require_pq2_parent(w, kShardFusedRows, policy);
     } else if (w.qtype == QType::NVFP4) {
         if (policy != LinearPolicy::A16Only && policy != LinearPolicy::AllowA4) {
             throw std::invalid_argument(std::string(op) + ": NVFP4 admits only A16 or A4");
@@ -1600,6 +1723,18 @@ std::size_t shard_projection_workspace_bytes(QType qtype, LinearPolicy policy,
                                              std::int32_t min_columns, std::int32_t max_columns,
                                              const char* op, int tp = 2) {
     if (tp == 4) { return quarter_projection_workspace(qtype, policy, min_columns, max_columns); }
+    // PQ2_0 shard GEMM bands [qkv 5120 | z 3072] share one rotated activation; capacity is the
+    // widest band's own xhat + split-K accumulator, not the fused parent's single-GEMM figure.
+    if (qtype == QType::PQ2_0_F16S && policy == LinearPolicy::A16Only && min_columns > 0 &&
+        max_columns >= min_columns) {
+        std::size_t cap = 0;
+        for (std::int32_t band : {kShardQkvRows, kShardZRows}) {
+            cap = std::max(cap,
+                           detail::pq2_linear_workspace_bytes(band, kShardHidden, min_columns,
+                                                              max_columns));
+        }
+        return cap;
+    }
     if (qtype == QType::GGML_K && policy == LinearPolicy::A16Only && min_columns > 0 &&
         max_columns >= min_columns) {
         return linear_workspace_capacity_bytes(qtype, kShardFusedRows, kShardHidden, policy,

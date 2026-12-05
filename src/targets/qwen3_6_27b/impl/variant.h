@@ -250,6 +250,13 @@ struct Variant {
                            const ops::ReplicatedRmsNorm* norm = nullptr,
                            const ops::ReplicatedRmsNorm* published_mixer_norm = nullptr);
 
+    // How much CUDA Graph preparation residency one of this profile's graphs claims relative to
+    // the fused-quantization routes. The graph's node count is a property of the package's
+    // execution leaves -- the PQ2 ternary profile runs a separate signed-Hadamard rotation and a
+    // per-band fused-dequant GEMM per parent instead of one fused kernel -- so the factor
+    // belongs here, with the measured numbers behind it.
+    [[nodiscard]] static std::uint64_t
+    graph_preparation_allowance_factor(WeightsProfile profile, bool multi_device);
     [[nodiscard]] static std::vector<GraphExecutionProfile>
     ordinary_graph_profiles(std::uint32_t capacity);
     [[nodiscard]] static std::vector<GraphExecutionProfile>

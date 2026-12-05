@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <initializer_list>
 #include <limits>
 #include <span>
@@ -29,6 +30,13 @@ namespace ninfer::targets::qwen3_6_27b::detail {
 namespace {
 
 using artifact::NumericFormat;
+
+// The ternary (bonsai) identity's admission switch. The deployment sets IS_BONSAI=1 in the
+// container's environment when it serves that model; every other identity is unaffected.
+bool bonsai_support_enabled() {
+    const char* value = std::getenv("IS_BONSAI");
+    return value != nullptr && std::string_view(value) == "1";
+}
 
 bool is_full_layer(std::size_t layer) { return layer >= 3 && (layer - 3) % 4 == 0; }
 
@@ -54,6 +62,8 @@ NumericFormat endpoint_format(WeightsProfile weights_profile) {
         return NumericFormat::BF16;
     case WeightsProfile::Qwen38GgmlK:
         return NumericFormat::GGML_K;
+    case WeightsProfile::Qwen38Pq2Ternary:
+        return NumericFormat::PQ2_0_F16S;
     }
     throw std::invalid_argument("qwen3_6_27b: invalid weights profile");
 }
@@ -952,8 +962,15 @@ ShardPlan plan_for(std::string_view object, int tp, const TextConfig& config,
 }
 
 ArtifactLoadPlan bind_artifact(artifact::Binder& binder, WeightsProfile weights_profile,
-                               qwen3_6::StartupFeatures features, int tp, int pp,
+qwen3_6::StartupFeatures features, int tp, int pp,
                                bool map_single_embedding) {
+    if (weights_profile == WeightsProfile::Qwen38Pq2Ternary && !bonsai_support_enabled()) {
+        // The ternary route is an explicit addition to this target, not a change to the
+        // identities this package already serves. It is admitted only when the deployment asks
+        // for it, so every other identity keeps its behavior without the operator's attention.
+        throw std::invalid_argument(
+            "the qwen3.8-27b/pq2-ternary identity requires IS_BONSAI=1 in the environment");
+    }
     if (tp != 1 && tp != 2 && tp != 4) {
         throw std::invalid_argument("qwen3_6_27b: tp must be 1, 2 or 4");
     }
@@ -1038,13 +1055,28 @@ ArtifactLoadPlan bind_artifact(artifact::Binder& binder, WeightsProfile weights_
     out.frontend     = qwen3_6::bind_frontend_resources(binder);
     out.features     = features;
     const bool ggml_k = weights_profile == WeightsProfile::Qwen38GgmlK;
+    const bool pq2_ternary = weights_profile == WeightsProfile::Qwen38Pq2Ternary;
     if (ggml_k && features.vision) {
         throw std::invalid_argument("qwen3.8-27b/gguf-q4-k-m supports Text and MTP; its preserved GGUF Vision weights are not execution-qualified");
+    }
+    if (pq2_ternary && features.vision) {
+        throw std::invalid_argument(
+            "qwen3.8-27b/pq2-ternary supports Text and MTP; its preserved BF16 Vision tower "
+            "is validation-only");
+    }
+    if (pq2_ternary && features.dflash()) {
+        throw std::invalid_argument(
+            "qwen3.8-27b/pq2-ternary has no DFlash2 package; use the MTP draft");
     }
     if (ggml_k) {
         out.draft_format = NumericFormat::GGML_K;
         out.mtp_format = NumericFormat::GGML_K;
         out.mtp_stem_format = NumericFormat::GGML_K;
+    }
+    if (pq2_ternary) {
+        out.draft_format = NumericFormat::PQ2_0_F16S;
+        out.mtp_format = NumericFormat::BF16;
+        out.mtp_stem_format = NumericFormat::BF16;
     }
     if (native_fp8) {
         out.draft_format = NumericFormat::BF16;
@@ -1053,13 +1085,16 @@ ArtifactLoadPlan bind_artifact(artifact::Binder& binder, WeightsProfile weights_
     }
 
     const NumericFormat vocabulary_format = endpoint_format(weights_profile);
-    // Both target and MTP gather only the requested W8 vocabulary rows.
+    // Bonsai preserves the checkpoint's BF16 embedding verbatim; every other profile
+    // quantizes both endpoints.
+    const NumericFormat embedding_format =
+        pq2_ternary ? NumericFormat::BF16 : vocabulary_format;
     out.token_embedding = {
-        .object = artifact::bind_tensor(binder, "text/token_embedding", vocabulary_format,
+.object = artifact::bind_tensor(binder, "text/token_embedding", embedding_format,
                                         {248320, 5120}, single_quasar && map_single_embedding
                                             ? artifact::TensorPlacement::MappedHost
                                             : artifact::TensorPlacement::Device),
-        .format = vocabulary_format,
+        .format = embedding_format,
     };
     switch (weights_profile) {
     case WeightsProfile::Qwen36GroupwiseInt:
@@ -1080,6 +1115,9 @@ ArtifactLoadPlan bind_artifact(artifact::Binder& binder, WeightsProfile weights_
         break;
     case WeightsProfile::Qwen38GgmlK:
         bind_qwen38_fused_text_layers(binder, out, NumericFormat::GGML_K);
+        break;
+    case WeightsProfile::Qwen38Pq2Ternary:
+        bind_qwen38_fused_text_layers(binder, out, NumericFormat::PQ2_0_F16S);
         break;
     default:
         throw std::invalid_argument("qwen3_6_27b: invalid weights profile");
@@ -1188,6 +1226,10 @@ ArtifactLoadPlan bind_artifact(artifact::Binder& binder, WeightsProfile weights_
                         : artifact::TensorPlacement::ValidateOnly;
     if (ggml_k) {
         binder.validate_unconsumed_matching("vision/gguf/");
+    } else if (pq2_ternary) {
+        // Bonsai preserves the full BF16 Vision tower in the artifact; this identity
+        // executes Text/MTP only, so the tower is validated without making it resident.
+        binder.validate_unconsumed_matching("vision/");
     } else if (!native_fp8) {
     out.vision_backbone     = qwen3_6::bind_vision_backbone(binder, vision_placement);
     out.vision_merger_input = qwen3_6::bind_vision_merger_input(binder, vision_placement);

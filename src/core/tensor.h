@@ -39,6 +39,7 @@ enum class QType : std::uint16_t {
     FP8_E4M3FN_ROW_BF16S = 8,
     GGML_K               = 9,
     FP8_E4M3FN_BLOCK128_BF16S = 10,
+    PQ2_0_F16S                = 11,
 };
 
 enum class QuantLayout : std::uint16_t {
@@ -49,6 +50,7 @@ enum class QuantLayout : std::uint16_t {
     VoltaQpnPrepacked    = 4,
     GgmlK256            = 5,
     BlockScale128       = 6,
+    Pq2Group128         = 7,
 };
 
 struct Weight {
@@ -64,6 +66,7 @@ struct Weight {
     const void* qdata          = nullptr;
     const void* qhigh          = nullptr;
     const void* scales         = nullptr;
+    const void* signs          = nullptr; // PQ2_0 Hadamard sign plane; nullptr for every other format.
     std::int32_t n             = 0;
     std::int32_t k             = 0;
     std::int32_t group         = 0;

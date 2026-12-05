@@ -142,6 +142,22 @@ std::size_t post_mixer_workspace_bytes(QType gate_up_qtype, QType down_qtype,
 
 } // namespace
 
+std::uint64_t Variant::graph_preparation_allowance_factor(WeightsProfile profile,
+                                                           bool multi_device) {
+    (void)multi_device;
+    if (profile == WeightsProfile::Qwen38Pq2Ternary) {
+        // Measured on 2x Tesla V100-SXM2 16 GB (sm_70, CUDA 12.8), tp 2, one active request, on
+        // the same binary and the same cards:
+        //   fused QUASAR NVFP4 :  8 MiB (Text), 20 MiB (MTP, draft window 4)
+        //   PQ2 ternary        : 24 MiB (Text), 52 MiB (MTP, draft window 4)
+        // The ternary graph carries a separate signed-Hadamard rotation and a per-band
+        // fused-dequant GEMM per parent, so its node count -- and with it the driver residency
+        // -- is about three times the fused route's.
+        return 3;
+    }
+    return 1;
+}
+
 std::vector<GraphExecutionProfile> Variant::ordinary_graph_profiles(std::uint32_t capacity) {
     // E+1 is the one-token visible window. Early ranges limit empty producer CTAs; later ranges
     // follow measured split-policy transitions until the producer grid reaches its fixed cap.
@@ -438,6 +454,9 @@ std::size_t Variant::attention_projection_workspace_capacity_bytes(WeightsProfil
     case WeightsProfile::Qwen38GgmlK:
         return ops::attn_input_proj_workspace_capacity_bytes(
             QType::GGML_K, 14336, TextConfig::hidden, ops::LinearPolicy::A16Only, first, last);
+    case WeightsProfile::Qwen38Pq2Ternary:
+        return ops::attn_input_proj_workspace_capacity_bytes(
+            QType::PQ2_0_F16S, 14336, TextConfig::hidden, ops::LinearPolicy::A16Only, first, last);
     case WeightsProfile::Qwen36Nvfp4:
     case WeightsProfile::Qwen38QuasarNvfp4:
         return ops::attn_input_proj_workspace_capacity_bytes(
@@ -464,6 +483,10 @@ std::size_t Variant::attention_output_projection_workspace_capacity_bytes(
     case WeightsProfile::Qwen38GgmlK:
         return ops::linear_add_workspace_capacity_bytes(
             QType::GGML_K, TextConfig::hidden, TextConfig::value_dim,
+            ops::LinearPolicy::A16Only, first, last);
+    case WeightsProfile::Qwen38Pq2Ternary:
+        return ops::linear_add_workspace_capacity_bytes(
+            QType::PQ2_0_F16S, TextConfig::hidden, TextConfig::value_dim,
             ops::LinearPolicy::A16Only, first, last);
     case WeightsProfile::Qwen36GroupwiseInt:
     case WeightsProfile::Qwen38GroupwiseInt:
@@ -499,6 +522,9 @@ std::size_t Variant::gdn_input_projection_workspace_capacity_bytes(WeightsProfil
     case WeightsProfile::Qwen38GgmlK:
         return ops::gdn_input_proj_workspace_capacity_bytes(
             QType::GGML_K, 16384, TextConfig::hidden, ops::LinearPolicy::A16Only, first, last);
+    case WeightsProfile::Qwen38Pq2Ternary:
+        return ops::gdn_input_proj_workspace_capacity_bytes(
+            QType::PQ2_0_F16S, 16384, TextConfig::hidden, ops::LinearPolicy::A16Only, first, last);
     case WeightsProfile::Qwen36GroupwiseInt:
     case WeightsProfile::Qwen38GroupwiseInt:
         return 0;
@@ -532,6 +558,11 @@ std::size_t Variant::gdn_input_projection_snapshot_workspace_capacity_bytes(
         return std::max(kMinimumLeafWorkspaceBytes,
                         ops::gdn_input_proj_conv_snapshot_workspace_capacity_bytes(
                             QType::GGML_K, 16384, TextConfig::hidden,
+                            ops::LinearPolicy::A16Only, batch_size, first, last));
+    case WeightsProfile::Qwen38Pq2Ternary:
+        return std::max(kMinimumLeafWorkspaceBytes,
+                        ops::gdn_input_proj_conv_snapshot_workspace_capacity_bytes(
+                            QType::PQ2_0_F16S, 16384, TextConfig::hidden,
                             ops::LinearPolicy::A16Only, batch_size, first, last));
     case WeightsProfile::Qwen36GroupwiseInt:
     case WeightsProfile::Qwen38GroupwiseInt:
@@ -575,6 +606,11 @@ std::size_t Variant::gdn_input_projection_record_workspace_capacity_bytes(
                         ops::gdn_input_proj_conv_record_workspace_capacity_bytes(
                             QType::GGML_K, 16384, TextConfig::hidden,
                             ops::LinearPolicy::A16Only, batch_size, first, last));
+    case WeightsProfile::Qwen38Pq2Ternary:
+        return std::max(kMinimumLeafWorkspaceBytes,
+                        ops::gdn_input_proj_conv_record_workspace_capacity_bytes(
+                            QType::PQ2_0_F16S, 16384, TextConfig::hidden,
+                            ops::LinearPolicy::A16Only, batch_size, first, last));
     case WeightsProfile::Qwen36GroupwiseInt:
     case WeightsProfile::Qwen38GroupwiseInt:
         return std::max(kMinimumLeafWorkspaceBytes,
@@ -613,6 +649,10 @@ std::size_t Variant::gdn_output_projection_workspace_capacity_bytes(WeightsProfi
     case WeightsProfile::Qwen38GgmlK:
         return ops::linear_add_workspace_capacity_bytes(
             QType::GGML_K, TextConfig::hidden, TextConfig::value_dim,
+            ops::LinearPolicy::A16Only, first, last);
+    case WeightsProfile::Qwen38Pq2Ternary:
+        return ops::linear_add_workspace_capacity_bytes(
+            QType::PQ2_0_F16S, TextConfig::hidden, TextConfig::value_dim,
             ops::LinearPolicy::A16Only, first, last);
     case WeightsProfile::Qwen36GroupwiseInt:
     case WeightsProfile::Qwen38GroupwiseInt:
@@ -656,6 +696,9 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile weights_
             QType::FP8_E4M3FN_BLOCK128_BF16S, ops::LinearPolicy::A16Only, first, last, tp);
     case WeightsProfile::Qwen38GgmlK:
         return post_mixer_workspace_bytes(QType::GGML_K, QType::GGML_K,
+                                          ops::LinearPolicy::A16Only, first, last, tp);
+    case WeightsProfile::Qwen38Pq2Ternary:
+        return post_mixer_workspace_bytes(QType::PQ2_0_F16S, QType::PQ2_0_F16S,
                                           ops::LinearPolicy::A16Only, first, last, tp);
     case WeightsProfile::Qwen36GroupwiseInt:
     case WeightsProfile::Qwen38GroupwiseInt:
@@ -759,11 +802,13 @@ void for_each_rank(const ExecutionContext& ec, Body&& body) {
     }
 }
 
-// Both registered MTP codecs use A16 projections without transient Linear storage.
+// Registered MTP codecs all use A16 projections without transient Linear storage: the quantized
+// 27B codecs (W8G32 / GGML_K / block-128 FP8) and the unquantized PQ2-ternary checkpoint, whose
+// 64 main decoder layers are PQ2 but whose single MTP transformer layer stays BF16.
 void require_mtp_shard(const Weight& a, const Weight& b, const char* label) {
     if (a.qtype != b.qtype ||
         (a.qtype != QType::W8G32_F16S && a.qtype != QType::GGML_K &&
-         a.qtype != QType::FP8_E4M3FN_BLOCK128_BF16S)) {
+         a.qtype != QType::FP8_E4M3FN_BLOCK128_BF16S && a.qtype != QType::BF16_CTRL)) {
         throw std::logic_error(std::string(label) +
                                ": unsupported or inconsistent tp2 MTP weight format");
     }

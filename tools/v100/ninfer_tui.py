@@ -42,6 +42,7 @@ MODELS = {
     'nvfp4': MODEL_ROOT / 'qwen3_8_27b_nvfp4.ninfer',
     'q4': MODEL_ROOT / 'qwen3_8_27b_q4_k_m.ninfer',
     'fp8': MODEL_ROOT / 'qwen3_8_27b_fp8.ninfer',
+    'bonsai': MODEL_ROOT / 'bonsai-pq2/qwen3_8_27b_pq2_ternary.ninfer',
 }
 
 
@@ -80,6 +81,9 @@ PROFILES = {
     'nvfp4-tp4': Profile('Official NVFP4 / TP4 / MTP3 / 180K', model='nvfp4', tp=4, drafts=3),
     'fp8-tp4': Profile('Native FP8 / TP4 / MTP3 / 180K', model='fp8', tp=4, drafts=3),
     'q4-mtp3': Profile('Q4_K_M / TP2 / MTP3 / 180K', model='q4', chunk=4096, drafts=3),
+    # The Bonsai PQ2_0 ternary identity. It needs IS_BONSAI=1 in the environment; the profile
+    # only carries the serving shape.
+    'bonsai-mtp4': Profile('Bonsai PQ2 / TP2 / MTP4 / 180K', model='bonsai', drafts=4),
 }
 
 

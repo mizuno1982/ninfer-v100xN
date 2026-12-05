@@ -135,6 +135,8 @@ std::string_view format_name(NumericFormat format) noexcept {
         return "FP8_E4M3FN_BLOCK128_BF16S";
     case NumericFormat::GGML_K:
         return "GGML_K";
+    case NumericFormat::PQ2_0_F16S:
+        return "PQ2_0_F16S";
     }
     return {};
 }
@@ -153,6 +155,8 @@ std::string_view layout_name(StorageLayout layout) noexcept {
         return "row-scale-v1";
     case StorageLayout::GgmlK256V1:
         return "ggml-k256-v1";
+    case StorageLayout::Pq2GroupK128V1:
+        return "pq2-group-k128-v1";
     }
     return {};
 }
@@ -213,6 +217,9 @@ std::uint64_t tensor_encoded_size(StorageLayout layout, NumericFormat format,
     }
     if (layout == StorageLayout::BlockScaleM128K128V1) {
         return fp8_block_geometry(format, shape).encoded_bytes;
+    }
+    if (layout == StorageLayout::Pq2GroupK128V1) {
+        return pq2_geometry(format, shape).encoded_bytes;
     }
     throw ArtifactError("unknown tensor layout");
 }
@@ -513,6 +520,26 @@ TensorSlice tensor_row_slice(StorageLayout layout, NumericFormat format,
         append_row_plane_copies(out, scale, rows, 128);
         return out;
     }
+    if (layout == StorageLayout::Pq2GroupK128V1) {
+        // Three planes (storage-layouts.md pq2-group-k128-v1): row-major I32 code words,
+        // row-major F16 group-128 scales, and the matrix-level Hadamard sign plane. Any row
+        // boundary is legal and the shard keeps the parent's K, so only the plane offsets move.
+        require_slice(shape.size() == 2, "pq2-group-k128-v1 requires a rank-two shape");
+        const std::uint64_t total_rows = validate_row_ranges(rows, shape[0], 1);
+        const Pq2Geometry parent       = pq2_geometry(format, shape);
+        const std::array<std::uint64_t, 2> shard_shape = {total_rows, shape[1]};
+        const Pq2Geometry shard        = pq2_geometry(format, shard_shape);
+        out.encoded_bytes              = shard.encoded_bytes;
+        const std::array<SlicePlane, 2> planes = {
+            SlicePlane{0, 0, shape[1] / 4},
+            SlicePlane{parent.scale_plane_offset, shard.scale_plane_offset,
+                        parent.groups_per_row * 2},
+        };
+        append_row_plane_copies(out, planes, rows, 1);
+        out.copies.push_back(PlaneCopy{parent.sign_plane_offset, shard.sign_plane_offset,
+                                       parent.sign_plane_bytes});
+        return out;
+    }
     throw ArtifactError("unknown tensor layout");
 }
 
@@ -652,6 +679,40 @@ TensorSlice tensor_column_slice(StorageLayout layout, NumericFormat format,
                                    parent.column_blocks, shard.column_blocks, shard.column_blocks);
         return out;
     }
+    if (layout == StorageLayout::Pq2GroupK128V1) {
+        // Codes pack 16 consecutive columns into one I32 word and scales cover 128 consecutive
+        // columns, so a range must start and end on a 128-column boundary; the per-row code and
+        // scale strips are strided. The sign plane is Hadamard-plane data: a shard whose column
+        // range covers whole 1024-column Hadamard blocks carries the matching local sign slice,
+        // while a range that straddles a block boundary (the mlp/down TP2 halves each take
+        // 8.5 blocks of the parent K = 17408) carries the full parent plane, because the
+        // execution rotates the full parent K and needs every parent sign.
+        const Pq2Geometry parent = pq2_geometry(format, shape);
+        require_slice(columns.begin % kKAlignment == 0 && columns.count % kKAlignment == 0,
+                      "pq2-group-k128-v1 column ranges must be multiples of 128");
+        require_slice(parent.columns % 1024 == 0,
+                      "pq2-group-k128-v1 column slices require a parent K of whole 1024-column Hadamard blocks");
+        const bool straddles_hadamard = columns.begin % 1024 != 0 || columns.count % 1024 != 0;
+        const std::array<std::uint64_t, 2> shard_shape = {rows, columns.count};
+        Pq2Geometry shard = pq2_geometry(format, shard_shape);
+        if (straddles_hadamard) {
+            shard.sign_plane_bytes = parent.sign_plane_bytes;
+            shard.encoded_bytes = checked_add(shard.sign_plane_offset, shard.sign_plane_bytes,
+                                              "PQ2 straddling shard encoded size");
+        }
+        out.encoded_bytes       = shard.encoded_bytes;
+        const std::array<SlicePlane, 1> code = {SlicePlane{0, 0, 4}};
+        append_column_plane_copies(out, code, rows, columns.begin / 16, shape[1] / 16,
+                                   columns.count / 16, columns.count / 16);
+        const std::array<SlicePlane, 1> scales = {
+            SlicePlane{parent.scale_plane_offset, shard.scale_plane_offset, 2}};
+        append_column_plane_copies(out, scales, rows, columns.begin / 128, shape[1] / 128,
+                                   columns.count / 128, columns.count / 128);
+        out.copies.push_back(
+            PlaneCopy{parent.sign_plane_offset + (straddles_hadamard ? 0 : columns.begin),
+                      shard.sign_plane_offset, shard.sign_plane_bytes});
+        return out;
+    }
     throw ArtifactError("unknown tensor layout");
 }
 
@@ -685,6 +746,37 @@ RowScaleGeometry row_scale_geometry(NumericFormat format, std::span<const std::u
     out.scale_plane_bytes = checked_mul(out.rows, 2, "FP8 scale plane bytes");
     out.encoded_bytes =
         checked_add(out.scale_plane_offset, out.scale_plane_bytes, "FP8 tensor encoded size");
+    return out;
+}
+
+Pq2Geometry pq2_geometry(NumericFormat format, std::span<const std::uint64_t> shape) {
+    if (format != NumericFormat::PQ2_0_F16S) {
+        throw ArtifactError("pq2-group-k128-v1 requires PQ2_0_F16S");
+    }
+    if (shape.size() != 2 || shape[0] == 0 || shape[1] == 0) {
+        throw ArtifactError("pq2-group-k128-v1 requires a positive rank-two shape");
+    }
+    if (shape[1] % 128 != 0) {
+        throw ArtifactError(
+            "pq2-group-k128-v1 requires K divisible by the 128-column scale group");
+    }
+
+    Pq2Geometry out;
+    out.rows             = shape[0];
+    out.columns          = shape[1];
+    out.groups_per_row   = out.columns / 128;
+    out.code_plane_bytes = checked_mul(out.rows, out.columns / 4, "PQ2 code plane bytes");
+    out.scale_plane_offset =
+        align_up(out.code_plane_bytes, kTensorAlignment, "PQ2 scale plane offset");
+    out.scale_plane_bytes =
+        checked_mul(out.rows, out.groups_per_row * 2, "PQ2 scale plane bytes");
+    out.sign_plane_offset =
+        align_up(checked_add(out.scale_plane_offset, out.scale_plane_bytes,
+                             "PQ2 sign plane alignment"),
+                 kTensorAlignment, "PQ2 sign plane offset");
+    out.sign_plane_bytes = out.columns;
+    out.encoded_bytes =
+        checked_add(out.sign_plane_offset, out.sign_plane_bytes, "PQ2 tensor encoded size");
     return out;
 }
 

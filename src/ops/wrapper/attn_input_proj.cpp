@@ -1,5 +1,6 @@
 #include "ninfer/ops/attn_input_proj.h"
 #include "ops/linear/ggml_k/ggml_k.h"
+#include "ops/linear/pq2/pq2_dispatch.h"
 
 #include "ops/attn_input_proj/bf16/bf16_attn_input_plan.h"
 #include "ops/attn_input_proj/fp8/fp8_attn_input_plan.h"
@@ -97,6 +98,28 @@ void dispatch_single_parent(const Tensor& x, const Weight& weight, Tensor& q, Te
     if (weight.qtype == QType::GGML_K) {
         const Tensor outputs[]{q, k, gate, v};
         detail::ggml_k_project_split(x, weight, outputs, 4, false, stream, false, workspace);
+        return;
+    }
+    if (weight.qtype == QType::PQ2_0_F16S) {
+        constexpr std::int32_t kHidden = 5120;
+        constexpr std::int32_t kQRows  = 6144;
+        constexpr std::int32_t kKvRows = 1024;
+        constexpr std::int32_t kRows   = 14336;
+        const std::int32_t cols        = x.ne[1];
+        if (cols <= 0) { throw std::invalid_argument("attn_input_proj: T must be positive"); }
+        if (policy != LinearPolicy::A16Only) {
+            throw std::invalid_argument("PQ2 attn_input_proj admits only A16");
+        }
+        require_matrix(x, kHidden, cols, "x");
+        require_matrix(q, kQRows, cols, "q");
+        require_matrix(gate, kQRows, cols, "gate");
+        require_matrix(k, kKvRows, cols, "k");
+        require_matrix(v, kKvRows, cols, "v");
+        if (weight.n != kRows || weight.k != kHidden) {
+            throw std::invalid_argument("pq2 attn_input_proj: unsupported weight shape");
+        }
+        const Tensor outputs[]{q, k, gate, v};
+        detail::pq2_project_split(x, weight, outputs, 4, false, stream, workspace);
         return;
     }
     if (weight.qtype == QType::BF16_CTRL) {
@@ -199,6 +222,19 @@ std::size_t attn_input_proj_workspace_capacity_bytes(QType parent_qtype, std::in
     case QType::GGML_K:
         return linear_workspace_capacity_bytes(parent_qtype, parent_rows, input_rows,
                                                 policy, min_tokens, max_tokens);
+    case QType::PQ2_0_F16S:
+        if (parent_rows != 14336 || input_rows != 5120 || policy != LinearPolicy::A16Only) {
+            throw std::invalid_argument("attn_input_proj workspace: unsupported PQ2_0 profile");
+        }
+        // One shared rotated-activation plane plus the widest of the four row bands.
+        {
+            std::size_t cap = 0;
+            for (std::int32_t band : {6144, 1024, 6144, 1024}) {
+                cap = std::max(cap, detail::pq2_linear_workspace_bytes(band, input_rows,
+                                                                       min_tokens, max_tokens));
+            }
+            return cap;
+        }
     case QType::BF16_CTRL:
         if (parent_rows != 14336 || input_rows != 5120 || policy != LinearPolicy::A16Only) {
             throw std::invalid_argument("attn_input_proj workspace: unsupported BF16 profile");
@@ -329,6 +365,10 @@ void validate_fused_column_rank_semantics(const Tensor& x, const Weight& w, cons
         detail::validate_fp8_block_weight(w);
     } else if (w.qtype == QType::GGML_K) {
         (void)linear_workspace_capacity_bytes(w.qtype, w.n, w.k, policy, cols, cols);
+    } else if (w.qtype == QType::PQ2_0_F16S) {
+        if (policy != LinearPolicy::A16Only) {
+            throw std::invalid_argument("attn_input_proj column-parallel: PQ2_0 admits only A16");
+        }
     } else if (w.qtype == QType::NVFP4) {
         if (policy != LinearPolicy::A16Only && policy != LinearPolicy::AllowA4) {
             throw std::invalid_argument(
@@ -443,6 +483,20 @@ std::size_t attn_input_proj_column_parallel_workspace_capacity_bytes(QType qtype
     if (qtype == QType::GGML_K) {
         return linear_workspace_capacity_bytes(qtype, kShardFusedRows, kShardHidden,
                                                 policy, min_tokens, max_tokens);
+    }
+    if (qtype == QType::PQ2_0_F16S) {
+        if (policy != LinearPolicy::A16Only) {
+            throw std::invalid_argument(
+                "attn_input_proj column-parallel workspace: PQ2_0 supports A16 only");
+        }
+        // One shared rotated-activation plane plus the widest shard band
+        // (query/gate 3072, key/value 512 rows).
+        std::size_t cap = 0;
+        for (std::int32_t band : {3072, 512, 3072, 512}) {
+            cap = std::max(cap, detail::pq2_linear_workspace_bytes(band, kShardHidden,
+                                                                   min_tokens, max_tokens));
+        }
+        return cap;
     }
     // Quantized-activation scratch keeps the same K. Wide SM70 NVFP4 A16 additionally sizes
     // transient weights/results from the actual shard output width.
@@ -560,6 +614,10 @@ void attn_input_proj_column_parallel(std::span<const Tensor> x,
             const Tensor outputs[]{q_dst, k_dst, gate_dst, v_dst};
             detail::ggml_k_project_split(x[slot], w, outputs, 4, false,
                                          ec.dev[slot]->stream, false, workspace[slot]);
+        } else if (w.qtype == QType::PQ2_0_F16S) {
+            const Tensor outputs[]{q_dst, k_dst, gate_dst, v_dst};
+            detail::pq2_project_split(x[slot], w, outputs, 4, false,
+                                      ec.dev[slot]->stream, workspace[slot]);
         } else if (w.qtype == QType::NVFP4) {
             detail::nvfp4_attn_input_dispatch_shard(x[slot], w, q_dst, gate_dst,
                                                     k_dst, v_dst, policy,

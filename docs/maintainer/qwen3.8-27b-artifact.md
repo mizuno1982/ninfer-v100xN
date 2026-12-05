@@ -1,8 +1,9 @@
 # Qwen3.8-27B artifact reference
 
 This reference defines the registered Qwen3.8-27B `.ninfer` storage contracts: the
-`qwen3.8-27b/nvfp4`, experimental `qwen3.8-27b/quasar-nvfp4`, native `qwen3.8-27b/fp8`
-and preserved `qwen3.8-27b/gguf-q4-k-m` identities, their object inventories,
+`qwen3.8-27b/nvfp4`, experimental `qwen3.8-27b/quasar-nvfp4`, native `qwen3.8-27b/fp8`,
+experimental `qwen3.8-27b/pq2-ternary` and preserved `qwen3.8-27b/gguf-q4-k-m` identities,
+their object inventories,
 shapes, numeric formats, storage layouts, fused row order, aliases, fixed sources, and
 source-to-object transforms. The existing registered `qwen3.8-27b/groupwise-int` contract remains
 defined in Section 13.
@@ -76,6 +77,91 @@ identity without a runtime profile flag. Common framing is defined in
 [`tensor-formats.md`](tensor-formats.md), byte packing in
 [`storage-layouts.md`](storage-layouts.md), and model mathematics and state behavior in
 [`qwen3.6-27b-model.md`](qwen3.6-27b-model.md).
+
+## PQ2_0 ternary Text/MTP package
+
+Identity `qwen3.8-27b/pq2-ternary`, filename `qwen3_8_27b_pq2_ternary.ninfer`, is the Bonsai
+2.5 27B checkpoint in its PQ2_0 two-bit ternary form. It is an addition to this target, not a
+change to the identities above, so its admission is an explicit deployment switch: the
+container's environment must carry `IS_BONSAI=1`, and every other identity is served unchanged
+without it. Its selected execution domain is SM70 TP1 and TP2, Text with None or MTP. TP4,
+Vision and DFlash are rejected before GPU materialization.
+
+```bash
+python3 -m tools.convert.qwen3_8_27b.convert_pq2_0 \
+  --model /explicit/path/to/Ternary-Bonsai-2.5-27B \
+  --out /explicit/path/to/qwen3_8_27b_pq2_ternary.ninfer \
+  --ranking /explicit/path/to/ranking.i64
+```
+
+The converter uses Python 3.11 and CPU streaming only. It copies the checkpoint's two-bit
+ternary codes and their per-128 binary16 scales verbatim: no requantization, no re-rotation, no
+calibration and no GPU. The token embedding and the single MTP transformer layer are BF16 in the
+source checkpoint and stay BF16; the 64 main decoder layers, the vocabulary head and the
+proposal head are PQ2_0.
+
+### The published v3 container
+
+The same model is published for the ninfer-all line as an NInfer v3 container,
+`Ternary-Bonsai-2.5-27B-PQ2_0-ninfer-v3.ninfer`. Its tensors are the same ternary weights in a
+different packing, and this target does not read that container directly yet. The differences
+are: the t2 two's-complement code labels in the row-split grouped code plane (this target's
+PQ2_0_F16S uses the prism labels in a natural-order word), the Hadamard sign vector of each
+input width as a separate auxiliary object (here it sits inside the weight payload), a GGUF
+Q4_0 MTP head (here it is BF16), a ternary token table that the engine restores per gathered row
+(here it is BF16), fused parents that span two physical objects (here one object holds the fused
+weight), and the `bonsai2.5-27b` identity.
+
+`tools/convert/qwen3_8_27b/convert_bonsai_v3.py` converts that container into the identity this
+target serves. The conversion preserves the model exactly: the two label sets describe the same
+ternary values, the binary16 group scales are copied byte for byte, the sign vectors match in
+polarity and magnitude, the Q4_0 MTP head is dequantized exactly, and the token table is
+materialized once in BF16 with the same values the v3 engine computes per gathered row. The
+Vision tower of the v3 container is not carried over; this identity is Text-only.
+
+Reading the published container natively instead of converting it is the open work. The
+ninfer-all line shows the shape of each piece: a binding model whose logical parameters carry
+element ranges over physical objects, with the materializer assembling the parts; the row-split
+plane with row views (`t2_row_view`), which makes a contiguous row range a valid weight and lets
+the fused wrappers project the parent's parts; the Hadamard sign vector as a separate auxiliary
+that the transform consumes; the rotated ternary token table as a gather that restores each row;
+and the Q4_0 bridge under the GGUF quantization. The container change is the first of them:
+one weight that spans two physical objects.
+
+### Numeric format
+
+`PQ2_0_F16S`, layout `pq2-group-k128-v1`. Each weight plane holds three parts in order: the
+code plane (two-bit codes `{0,1,2}` mapped to `{-1,0,+1}`, sixteen codes per 32-bit word in
+natural row order, so word `w` owns columns `16w..16w+16` and lane `l` is bits `2l..2l+2`), the
+scale plane (one binary16 per 128-column group), and the Hadamard sign plane (one int8 `+1/-1`
+per column of the full parent K).
+
+The projection is not a plain product with a dequantized matrix. The activation is rotated
+first:
+
+```
+xhat[k,t] = (1/32) * H_1024 (signs .* x)[k,t]     (per 1024-column block)
+out[n,t]  = sum_k (code[n,k] - 1) * scale[n, k/128] * xhat[k,t]
+```
+
+`H_1024` is the natural-order Sylvester transform, whose entry is `(-1)^popcount(i&j)`. The
+rotation is applied to the activation with the weight's own sign plane; the stored codes are
+already the rotated ones, exactly as PrismML stores them.
+
+### Verification
+
+`tests/ops/test_linear_pq2.cpp` checks the route against an independent FP64 oracle at the
+profile's registered parent shapes. The oracle builds `H_1024` from its definition rather than
+from the kernel's butterfly, decodes the stored codes with the stored binary16 scales, rounds
+the rotated activation to binary16 (the route's documented boundary) and accumulates the
+contraction in FP64. Reverting the Hadamard's odd-lane sign makes the suite fail, so it
+protects the route rather than merely restating it.
+
+The route's CUDA Graph preparation claims about three times the driver residency of the fused
+NVFP4/FP8 routes, measured on 2x Tesla V100-SXM2 16 GB at TP2 with one active request: 24 MiB
+(Text) and 52 MiB (MTP, draft window 4) for the ternary route against 8 MiB and 20 MiB for
+QUASAR NVFP4. The package owns that factor, so the family's per-backend allowance scales
+without changing any other identity's reservation.
 
 ## 1. NVFP4 artifact identity and contents
 

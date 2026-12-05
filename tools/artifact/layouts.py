@@ -23,6 +23,7 @@ from .numeric import (
     Fp8RowFormat,
     Nvfp4Format,
     NumericFormat,
+    Pq2Format,
     QuantFormat,
     get_format,
     valid_positive_fp32_word,
@@ -37,11 +38,13 @@ from .layout_metadata import (
     RowSplitGeometry,
     BlockScaleGeometry,
     RowScaleGeometry,
+    Pq2Geometry,
     CONTIGUOUS_LE_V1,
     ROW_SPLIT_K128_V1,
     BLOCKSCALE_K16_M128X4_V1,
     ROW_SCALE_V1,
     GGML_K256_V1,
+    PQ2_GROUP_K128_V1,
     LAYOUTS,
     align_up,
     get_layout,
@@ -51,6 +54,7 @@ from .layout_metadata import (
     row_split_geometry,
     block_scale_geometry,
     row_scale_geometry,
+    pq2_geometry,
     encoded_size,
     validate_ggml_k_payload,
 )
@@ -836,6 +840,104 @@ def dequantize_row_split(
     return physical[:, : geometry.k].to(dtype)
 
 
+def _pq2_planes(
+    payload: Payload, geometry: Pq2Geometry
+) -> tuple[memoryview, memoryview, memoryview]:
+    """Return non-owning code, scale, and sign plane spans of a PQ2 payload."""
+
+    if _payload_length(payload) != geometry.payload_bytes:
+        raise ValueError(
+            f"PQ2 payload has {_payload_length(payload)} bytes, "
+            f"expected {geometry.payload_bytes}"
+        )
+    data = payload if isinstance(payload, torch.Tensor) else _byte_view(payload)
+    codes = data[: geometry.code_plane_bytes]
+    scales = data[
+        geometry.scale_plane_offset :
+        geometry.scale_plane_offset + geometry.scale_plane_bytes
+    ]
+    signs = data[geometry.sign_plane_offset :]
+    return codes, scales, signs
+
+
+def encode_pq2(
+    codes: torch.Tensor,
+    scales: torch.Tensor,
+    signs: torch.Tensor,
+    shape: Sequence[int],
+) -> bytes:
+    """Encode exact PQ2_0_F16S code, scale, and sign words without conversion."""
+
+    geometry = pq2_geometry("PQ2_0_F16S", shape)
+    if codes.dtype != torch.int32 or tuple(codes.shape) != (geometry.n, geometry.k // 16):
+        raise TypeError(
+            f"PQ2 code words must be int32 with shape ({geometry.n}, {geometry.k // 16})"
+        )
+    invalid = (codes < 0) | (codes > 0xAAAAAAAA)
+    if bool(invalid.any()):
+        raise ValueError("PQ2 code lanes must hold raw values 0, 1, or 2")
+    if scales.dtype != torch.float16 or tuple(scales.shape) != (
+        geometry.n,
+        geometry.k // 128,
+    ):
+        raise TypeError(
+            f"PQ2 scales must be float16 with shape ({geometry.n}, {geometry.k // 128})"
+        )
+    if not bool(torch.isfinite(scales).all()):
+        raise ValueError("PQ2 scales must be finite binary16 words")
+    if signs.dtype != torch.int8 or tuple(signs.shape) != (geometry.k,):
+        raise TypeError(f"PQ2 signs must be int8 with shape ({geometry.k},)")
+    if not bool(((signs == 1) | (signs == -1)).all()):
+        raise ValueError("PQ2 signs must be -1 or +1")
+    payload = bytearray(geometry.payload_bytes)
+    payload[: geometry.code_plane_bytes] = codes.numpy().tobytes()
+    payload[
+        geometry.scale_plane_offset :
+        geometry.scale_plane_offset + geometry.scale_plane_bytes
+    ] = scales.numpy().tobytes()
+    payload[geometry.sign_plane_offset :] = signs.numpy().tobytes()
+    return bytes(payload)
+
+
+def decode_pq2_words(
+    payload: Payload,
+    shape: Sequence[int],
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Decode exact packed code, scale, and sign words of a PQ2_0_F16S payload."""
+
+    geometry = pq2_geometry("PQ2_0_F16S", shape)
+    codes, scales, signs = _pq2_planes(payload, geometry)
+    code_words = torch.frombuffer(bytearray(codes), dtype=torch.int32).reshape(
+        geometry.n, geometry.k // 16
+    )
+    scale_words = torch.frombuffer(bytearray(scales), dtype=torch.float16).reshape(
+        geometry.n, geometry.k // 128
+    )
+    sign_words = torch.frombuffer(bytearray(signs), dtype=torch.int8).reshape(geometry.k)
+    return code_words, scale_words, sign_words
+
+
+def dequantize_pq2(
+    source: Payload, shape: Sequence[int], device: torch.device | str = "cpu"
+) -> torch.Tensor:
+    """Naively decode the stored PQ2_0_F16S plane as exact float32 values.
+
+    Each value is its ternary code times its group's exact stored binary16
+    scale; the Hadamard rotation belongs to the consuming Op, not to this
+    stored-plane decode. The result is exact, not a tolerance approximation.
+    """
+
+    geometry = pq2_geometry("PQ2_0_F16S", shape)
+    code_words, scale_words, _ = decode_pq2_words(source, shape)
+    target = torch.device(device)
+    lanes = torch.arange(16, dtype=torch.int32, device=target)
+    decoded = ((code_words.to(target).view(torch.int64) >> (2 * lanes)) & 3) - 1
+    scales = scale_words.to(target, torch.float64).repeat_interleave(128, dim=1)
+    return (decoded.view(torch.float64).reshape(geometry.n, geometry.k) * scales).to(
+        torch.float32
+    )
+
+
 __all__ = [
     "BLOCKSCALE_K16_M128X4_V1",
     "BlockScaleGeometry",
@@ -844,6 +946,8 @@ __all__ = [
     "K_ALIGNMENT",
     "LAYOUTS",
     "Layout",
+    "PQ2_GROUP_K128_V1",
+    "Pq2Geometry",
     "PLANE_ALIGNMENT",
     "ROW_SPLIT_K128_V1",
     "ROW_SCALE_V1",
@@ -856,16 +960,20 @@ __all__ = [
     "decode_direct",
     "decode_fp8_row_scaled_words",
     "decode_nvfp4_words",
+    "decode_pq2_words",
     "decode_row_split_codes",
     "dequantize_fp8_row_scaled",
+    "dequantize_pq2",
     "dequantize_row_split",
     "encode_direct",
     "encode_fp8_row_scaled",
     "encode_nvfp4",
+    "encode_pq2",
     "encode_row_split",
     "encoded_size",
     "gather_row_planes",
     "get_layout",
+    "pq2_geometry",
     "row_scale_geometry",
     "row_split_geometry",
     "split_row_planes",

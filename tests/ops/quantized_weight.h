@@ -119,6 +119,13 @@ inline std::uint16_t load_u16_le(const std::vector<std::uint8_t>& payload, std::
            static_cast<std::uint16_t>(static_cast<std::uint16_t>(payload[off + 1]) << 8);
 }
 
+inline std::uint32_t load_u32_le(const std::vector<std::uint8_t>& payload, std::size_t off) {
+    return static_cast<std::uint32_t>(payload[off]) |
+           (static_cast<std::uint32_t>(payload[off + 1]) << 8) |
+           (static_cast<std::uint32_t>(payload[off + 2]) << 16) |
+           (static_cast<std::uint32_t>(payload[off + 3]) << 24);
+}
+
 inline double decode_e2m1(std::uint8_t word) {
     constexpr double magnitudes[]{0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0};
     const double magnitude = magnitudes[word & 0x07U];
@@ -235,6 +242,12 @@ struct PackedWeight {
     std::uint64_t scale_plane_offset    = 0;
     std::uint64_t scale_plane_bytes     = 0;
     std::uint64_t weight_divisor_offset = 0;
+    // PQ2_0's Hadamard sign plane: one int8 +1/-1 per input column of the FULL parent K. It
+    // belongs to the weight's payload because the rotation is part of the Op's contract, and
+    // the host copy is what an oracle applies to the activation.
+    std::uint64_t sign_plane_offset      = 0;
+    std::uint64_t sign_plane_bytes       = 0;
+    std::vector<std::int8_t> signs;
 
     Weight device_weight(void* device_payload) const {
         Weight w           = weight;
@@ -246,10 +259,14 @@ struct PackedWeight {
                            ? nullptr
                            : static_cast<std::uint8_t*>(device_payload) + high_plane_offset;
             w.scales = static_cast<std::uint8_t*>(device_payload) + scale_plane_offset;
+            w.signs  = sign_plane_bytes == 0
+                           ? nullptr
+                           : static_cast<std::uint8_t*>(device_payload) + sign_plane_offset;
         } else {
             w.qdata  = nullptr;
             w.qhigh  = nullptr;
             w.scales = nullptr;
+            w.signs  = nullptr;
         }
         return w;
     }
@@ -639,6 +656,74 @@ inline PackedWeight make_patterned_weight(QType qtype, std::int32_t n, std::int3
         packed.weight.input_scale_divisor  = options.input_scale_divisor;
         return packed;
     }
+    if (qtype == QType::PQ2_0_F16S) {
+        // PQ2_0 ternary: two-bit codes {0,1,2} -> {-1,0,+1} packed 16 per uint32 word in
+        // NATURAL row order (word w owns columns 16w..16w+16, lane l is bits 2l..2l+2), one
+        // binary16 scale per 128-column group, and the Hadamard sign plane of the full K.
+        if (k % 1024 != 0 || n % 8 != 0) {
+            throw std::invalid_argument("PQ2 fixture requires k % 1024 == 0 and n % 8 == 0");
+        }
+        if (row_origin != 0 || column_origin != 0) {
+            throw std::invalid_argument(
+                "quantized-weight fixture: PQ2 fixture does not model shards");
+        }
+        PackedWeight packed;
+        packed.code_plane_bytes = static_cast<std::uint64_t>(n) * k / 4;
+        packed.scale_plane_offset = detail::align_up_size(packed.code_plane_bytes, 256);
+        packed.scale_plane_bytes  = static_cast<std::uint64_t>(n) * (k / 128) * 2;
+        packed.sign_plane_offset  = packed.scale_plane_offset + packed.scale_plane_bytes;
+        packed.sign_plane_bytes   = static_cast<std::uint64_t>(k);
+        packed.payload.resize(packed.sign_plane_offset + packed.sign_plane_bytes);
+        // Legal ternary codes only: 0 -> -1, 1 -> 0, 2 -> +1 (the code 3 is outside the
+        // artifact language), two bits per lane taken from one hash of the word.
+        for (std::int32_t row = 0; row < n; ++row) {
+            for (std::int32_t word = 0; word < k / 16; ++word) {
+                const auto hash = detail::mix64((static_cast<std::uint64_t>(row) << 32) ^
+                                                static_cast<std::uint64_t>(word) ^ seed);
+                std::uint32_t value = 0;
+                for (int lane = 0; lane < 16; ++lane) {
+                    const auto raw = static_cast<std::uint32_t>((hash >> (2 * lane)) & 3u);
+                    const auto code = raw == 3u ? 0u : raw;
+                    value |= code << (2 * lane);
+                }
+                detail::store_u32_le(packed.payload,
+                                     (static_cast<std::size_t>(row) * (k / 16) + word) * 4, value);
+            }
+            for (std::int32_t group = 0; group < k / 128; ++group) {
+                const auto hash = detail::mix64((static_cast<std::uint64_t>(row) << 32) ^
+                                                static_cast<std::uint64_t>(group) ^ seed);
+                const float scale = 0.001F + static_cast<float>((hash >> 32) % 1000u) / 20000.0F;
+                detail::store_u16_le(packed.payload,
+                                     packed.scale_plane_offset +
+                                         (static_cast<std::size_t>(row) * (k / 128) + group) * 2,
+                                     detail::f32_to_f16(scale));
+            }
+        }
+        packed.signs.resize(static_cast<std::size_t>(k));
+        for (std::int32_t column = 0; column < k; ++column) {
+            const auto hash = detail::mix64(static_cast<std::uint64_t>(column) ^
+                                             (static_cast<std::uint64_t>(seed) << 17));
+            packed.signs[static_cast<std::size_t>(column)] = (hash & 1u) ? 1 : -1;
+        }
+        std::memcpy(packed.payload.data() + packed.sign_plane_offset, packed.signs.data(),
+                    packed.signs.size());
+        packed.weight.qtype       = QType::PQ2_0_F16S;
+        packed.weight.group_size  = 128;
+        packed.weight.layout      = QuantLayout::Pq2Group128;
+        packed.weight.scale_dtype = DType::FP16;
+        packed.weight.n           = n;
+        packed.weight.k           = k;
+        packed.weight.group       = 128;
+        packed.weight.shape[0]             = n;
+        packed.weight.shape[1]             = k;
+        packed.weight.shape[2]             = 1;
+        packed.weight.shape[3]             = 1;
+        packed.weight.padded_shape[0]      = n;
+        packed.weight.padded_shape[1]      = k;
+        packed.weight.padded_shape[2]      = 1;
+        packed.weight.padded_shape[3]      = 1;
+        return packed;
+    }
     if (options.weight_scale_divisor != 0.0F || options.input_scale_divisor != 0.0F) {
         throw std::invalid_argument(
             "quantized-weight fixture: divisors are defined only for NVFP4");
@@ -850,6 +935,24 @@ inline double logical_weight_fp64(const PackedWeight& packed, std::int32_t row,
     const Weight& weight = packed.weight;
     if (row < 0 || row >= weight.shape[0] || column < 0 || column >= weight.shape[1]) {
         throw std::out_of_range("quantized-weight fixture: logical index out of range");
+    }
+
+    if (weight.qtype == QType::PQ2_0_F16S) {
+        // The stored value of one PQ2_0 element: the two-bit code {0,1,2} minus one, times the
+        // binary16 scale of its 128-column group. The word holds 16 CONSECUTIVE columns, lane l
+        // being bits 2l..2l+2.
+        if (weight.layout != QuantLayout::Pq2Group128 || weight.group_size != 128U ||
+            weight.scale_dtype != DType::FP16) {
+            throw std::invalid_argument("quantized-weight fixture: invalid PQ2 metadata");
+        }
+        const std::uint32_t word = detail::load_u32_le(
+            packed.payload, (static_cast<std::size_t>(row) * (weight.k / 16) + column / 16) * 4);
+        const int code = static_cast<int>((word >> (2 * (column % 16))) & 3u) - 1;
+        const std::uint16_t scale_bits = detail::load_u16_le(
+            packed.payload,
+            packed.scale_plane_offset + (static_cast<std::size_t>(row) * (weight.k / 128) + column / 128) * 2);
+        // The group scale is binary16, not bfloat16.
+        return static_cast<double>(code) * static_cast<double>(detail::f16_to_f32(scale_bits));
     }
 
     if (weight.qtype == QType::FP8_E4M3FN_BLOCK128_BF16S) {

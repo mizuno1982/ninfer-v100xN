@@ -64,15 +64,20 @@ enum class LinearPolicy : std::uint8_t {
  *
  * @par Supported execution domain
  * Registered execution uses GGML_K `ggml-k256-v1`, RowSplit Q4G64_F16S, Q5G64_F16S, Q6G64_F16S, or W8G32_F16S weights
- * with FP16 scales, block-scaled NVFP4 weights, row-scaled FP8_E4M3FN_ROW_BF16S weights, plus
- * registered contiguous BF16_CTRL problems. Each format owns a finite registry of exact physical
- * weight problems and selects its kernel internally; a valid encoding and alignment do not imply
- * arbitrary N/K support. FP8 currently registers `[N,K]` in `{[14336,5120], [16384,5120],
- * [34816,5120], [248320,5120], [5120,6144], [5120,17408]}` at every positive T. The current NVFP4
- * problems register the five non-vocabulary FP8 geometries and accept every positive T. Text and
- * MTP packed-weight problems accept every positive column extent T. Registered Vision problems
- * accept raw-patch P in `{4,8,...,131072}` or merged-token V in `[1,32768]`; a matrix column does
- * not inherently represent a text token. FP32_CTRL is unsupported.
+ * with FP16 scales, block-scaled NVFP4 weights, row-scaled FP8_E4M3FN_ROW_BF16S weights, PQ2_0_F16S
+ * `pq2-group-k128-v1` ternary weights (2-bit codes {0,1,2}, one FP16 scale per 128-group, and a
+ * per-K Hadamard sign plane), plus registered contiguous BF16_CTRL problems. Each format owns a
+ * finite registry of exact physical weight problems and selects its kernel internally; a valid
+ * encoding and alignment do not imply arbitrary N/K support. FP8 currently registers `[N,K]` in
+ * `{[14336,5120], [16384,5120], [34816,5120], [248320,5120], [5120,6144], [5120,17408]}` at every
+ * positive T. The current NVFP4 problems register the five non-vocabulary FP8 geometries and
+ * accept every positive T. PQ2_0 registers the 27B profile's seven parents
+ * `{[14336,5120], [5120,6144], [16384,5120], [34816,5120], [5120,17408], [248320,5120],
+ * [131072,5120]}` and the TP2 shard shapes `{[7168,5120], [8192,5120], [17408,5120], [124160,5120],
+ * [65536,5120], [5120,3072], [5120,8704]}` at every positive T. Text and MTP packed-weight
+ * problems accept every positive column extent T. Registered Vision problems accept raw-patch P
+ * in `{4,8,...,131072}` or merged-token V in `[1,32768]`; a matrix column does not inherently
+ * represent a text token. FP32_CTRL is unsupported.
  * SM70 W8 vocabulary, MTP and registered 27B DFlash2 projections additionally admit an exact
  * load-time VoltaQpnPrepacked layout; codes and FP16 scales are permuted without requantization,
  * with consumers for all positive T. DFlash2's narrow contractions retain the original
@@ -87,11 +92,17 @@ enum class LinearPolicy : std::uint8_t {
  * are private implementation effects covered by the named tolerance for the selected
  * activation-compute path; none is copied into the oracle. Kernel, schedule, template instance,
  * host launcher, and T region do not create separate criteria inside one path.
+ * For PQ2_0_F16S the materialized matrix is the stored code-times-scale plane, which lives in the
+ * Hadamard domain, and the oracle input is the exact signed rotation of the represented
+ * activation: per 1024 block, xhat[k,t] = (1/32) * sum_j H[k,j] * signs[j] * x[j,t] with the
+ * unscaled +/-1 Hadamard H and the weight's public sign plane, evaluated in FP64; the dot
+ * product then runs over (xhat, code*scale).
  *
  * @par Compute policy
  * `policy` specifies the permitted private activation-compute set. A permission does not require a
  * corresponding low-precision route: the resolved plan may remain A16 when that is the qualified
- * choice. BF16_CTRL and GGML_K admit only LinearPolicy::A16Only. Registered Q4/Q5/Q6/W8 formats admit
+ * choice. BF16_CTRL, GGML_K, and PQ2_0_F16S admit only LinearPolicy::A16Only. Registered
+ * Q4/Q5/Q6/W8 formats admit
  * LinearPolicy::A16Only and LinearPolicy::AllowA8. The five non-vocabulary FP8 problems admit the
  * same two policies at every positive T. AllowA8 resolves `[14336,5120]` to A16 through T=11 and
  * A8 from T=12; `[16384,5120]` to A16 through T=10 and A8 from T=11; `[34816,5120]` to A8 at T=1,

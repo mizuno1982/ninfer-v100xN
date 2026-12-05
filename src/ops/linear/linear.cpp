@@ -17,6 +17,7 @@
 #include "ops/linear/fp8/fp8_block.h"
 #include "ops/linear/nvfp4/nvfp4_config.h"
 #include "ops/linear/nvfp4/nvfp4_dispatch.h"
+#include "ops/linear/pq2/pq2_dispatch.h"
 #include "ops/linear/q4/q4_dispatch.h"
 #include "ops/linear/q5/q5_dispatch.h"
 #include "ops/linear/q6/q6_dispatch.h"
@@ -133,6 +134,9 @@ void dispatch_linear(const Tensor& x, const Weight& w, Tensor& out, LinearPolicy
     case QType::W8G32_F16S:
         detail::w8_dispatch(x, w, out, policy, workspace, stream);
         return;
+    case QType::PQ2_0_F16S:
+        detail::pq2_linear(x, w, out, policy, workspace, stream);
+        return;
     case QType::BF16_CTRL:
         detail::bf16_dispatch(x, w, out, policy, stream);
         return;
@@ -205,6 +209,14 @@ std::size_t linear_workspace_capacity_bytes(QType qtype, std::int32_t output_row
         (void)detail::select_w8_launch(output_rows, input_rows, min_tokens, policy);
         (void)detail::select_w8_launch(output_rows, input_rows, max_tokens, policy);
         return detail::w8_prepacked_workspace_bytes(output_rows, input_rows, min_tokens, max_tokens);
+    case QType::PQ2_0_F16S:
+        if (policy != LinearPolicy::A16Only) {
+            throw std::invalid_argument("linear workspace: PQ2_0 supports A16 only");
+        }
+        if (output_rows <= 0 || input_rows <= 0) {
+            throw std::invalid_argument("linear workspace: invalid PQ2_0 shape");
+        }
+        return detail::pq2_linear_workspace_bytes(output_rows, input_rows, min_tokens, max_tokens);
     case QType::BF16_CTRL:
         (void)detail::select_bf16_launch(output_rows, input_rows, min_tokens, policy);
         (void)detail::select_bf16_launch(output_rows, input_rows, max_tokens, policy);

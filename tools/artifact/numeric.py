@@ -58,7 +58,31 @@ class GgmlKFormat:
     name: str
 
 
-NumericFormat: TypeAlias = DirectFormat | QuantFormat | Nvfp4Format | Fp8RowFormat | Fp8BlockFormat | GgmlKFormat
+@dataclass(frozen=True, slots=True)
+class Pq2Format:
+    """Two-bit ternary codes with one binary16 scale per column group.
+
+    Sixteen codes pack into one little-endian 32-bit word: lane ``l`` occupies
+    bits ``2*l..2*l+1`` and decodes to ``-1``, ``0``, ``+1`` for raw values
+    ``0``, ``1``, ``2``. Each ``group_size``-column group carries one scale, and
+    every tensor stores a single Hadamard sign vector of length K, where each
+    stored word is ``-1`` or ``+1``.
+    """
+
+    name: str
+    group_size: int
+    hadamard_block: int
+
+
+NumericFormat: TypeAlias = (
+    DirectFormat
+    | QuantFormat
+    | Nvfp4Format
+    | Fp8RowFormat
+    | Fp8BlockFormat
+    | GgmlKFormat
+    | Pq2Format
+)
 
 
 BF16 = DirectFormat("BF16", 2)
@@ -73,6 +97,7 @@ NVFP4 = Nvfp4Format("NVFP4", 16)
 FP8_E4M3FN_ROW_BF16S = Fp8RowFormat("FP8_E4M3FN_ROW_BF16S")
 FP8_E4M3FN_BLOCK128_BF16S = Fp8BlockFormat("FP8_E4M3FN_BLOCK128_BF16S", 128)
 GGML_K = GgmlKFormat("GGML_K")
+PQ2_0_F16S = Pq2Format("PQ2_0_F16S", 128, 1024)
 
 
 DIRECT_FORMATS = MappingProxyType(
@@ -88,9 +113,11 @@ NVFP4_FORMATS = MappingProxyType({NVFP4.name: NVFP4})
 FP8_ROW_FORMATS = MappingProxyType(
     {FP8_E4M3FN_ROW_BF16S.name: FP8_E4M3FN_ROW_BF16S}
 )
+PQ2_FORMATS = MappingProxyType({PQ2_0_F16S.name: PQ2_0_F16S})
 NUMERIC_FORMATS = MappingProxyType(
     {**DIRECT_FORMATS, **QUANT_FORMATS, **NVFP4_FORMATS, **FP8_ROW_FORMATS,
-     FP8_E4M3FN_BLOCK128_BF16S.name: FP8_E4M3FN_BLOCK128_BF16S, GGML_K.name: GGML_K}
+     FP8_E4M3FN_BLOCK128_BF16S.name: FP8_E4M3FN_BLOCK128_BF16S, GGML_K.name: GGML_K,
+     **PQ2_FORMATS}
 )
 
 
@@ -158,6 +185,32 @@ def valid_positive_fp32_word(word: int) -> bool:
     return math.isfinite(value) and value > 0.0
 
 
+def decode_pq2_word(word: int) -> tuple[int, ...]:
+    """Return the 16 ternary values of one PQ2 code word in k-order.
+
+    Lane ``l`` occupies bits ``2*l..2*l+1`` of the little-endian 32-bit word;
+    raw values ``0``, ``1``, ``2`` decode to ``-1``, ``0``, ``+1``.
+    """
+
+    if type(word) is not int or not 0 <= word <= 0xFFFFFFFF:
+        raise ValueError("PQ2 code word must be an unsigned 32-bit integer")
+    return tuple(((word >> (2 * lane)) & 3) - 1 for lane in range(16))
+
+
+def valid_pq2_scale_word(word: int) -> bool:
+    """Return whether a binary16 word is a finite PQ2 group scale."""
+
+    if type(word) is not int or not 0 <= word <= 0xFFFF:
+        return False
+    return math.isfinite(struct.unpack("<e", struct.pack("<H", word))[0])
+
+
+def valid_pq2_sign_word(word: int) -> bool:
+    """Return whether a stored sign vector byte is ``-1`` or ``+1``."""
+
+    return type(word) is int and word in (1, 0xFF)
+
+
 def get_format(name: str) -> NumericFormat:
     """Return the registered format named *name*."""
 
@@ -185,6 +238,9 @@ __all__ = [
     "NVFP4_FORMATS",
     "Nvfp4Format",
     "NumericFormat",
+    "PQ2_0_F16S",
+    "PQ2_FORMATS",
+    "Pq2Format",
     "Q4G64_F16S",
     "Q5G64_F16S",
     "Q6G64_F16S",
@@ -193,9 +249,12 @@ __all__ = [
     "W8G32_F16S",
     "decode_e2m1_word",
     "decode_e4m3fn_word",
+    "decode_pq2_word",
     "get_format",
     "valid_fp8_row_scale_word",
     "valid_fp8_weight_word",
     "valid_nvfp4_scale_word",
+    "valid_pq2_scale_word",
+    "valid_pq2_sign_word",
     "valid_positive_fp32_word",
 ]

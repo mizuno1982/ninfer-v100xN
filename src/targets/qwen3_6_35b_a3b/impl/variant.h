@@ -153,6 +153,10 @@ struct Variant {
                                std::span<WorkspaceArena* const> workspace,
                                const ExecutionContext& ec, const ops::PeerEvents& ev);
 
+    // How much CUDA Graph preparation residency one of this profile's graphs claims relative to
+    // the fused-quantization routes.
+    [[nodiscard]] static std::uint64_t
+    graph_preparation_allowance_factor(WeightsProfile profile, bool multi_device);
     [[nodiscard]] static std::vector<GraphExecutionProfile>
     ordinary_graph_profiles(std::uint32_t capacity);
     [[nodiscard]] static std::vector<GraphExecutionProfile>

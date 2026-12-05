@@ -14,6 +14,9 @@ services:
     environment:
       NINFER_MODEL: ${NINFER_MODEL:-}
       HF_TOKEN: ${HF_TOKEN:-}
+      # IS_BONSAI=1 admits the qwen3.8-27b/pq2-ternary (Bonsai PQ2_0 ternary) identity. Every
+      # other identity this image serves is unaffected by it.
+      IS_BONSAI: ${IS_BONSAI:-}
       TERM: ${TERM:-xterm-256color}
     volumes:
       - models:/Models/ninfer-V100X2

@@ -93,6 +93,15 @@ std::size_t gdn_record_workspace_bytes(const Tensor& hidden) {
 
 } // namespace
 
+std::uint64_t Variant::graph_preparation_allowance_factor(WeightsProfile profile,
+                                                           bool multi_device) {
+    (void)profile;
+    (void)multi_device;
+    // The 35B-A3B package's graphs carry the family's ordinary node count, so the family's
+    // measured per-device allowance applies unchanged.
+    return 1;
+}
+
 std::vector<GraphExecutionProfile> Variant::ordinary_graph_profiles(std::uint32_t capacity) {
     return graph_profiles_through(capacity - 1, {127, 511, 2047, 4095, 8197, 16389, 32767});
 }

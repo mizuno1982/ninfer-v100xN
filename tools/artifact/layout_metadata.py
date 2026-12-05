@@ -18,6 +18,7 @@ from .numeric import (
     Fp8BlockFormat,
     Nvfp4Format,
     NumericFormat,
+    Pq2Format,
     QuantFormat,
     get_format,
     valid_positive_fp32_word,
@@ -89,6 +90,26 @@ class Fp8BlockGeometry:
     payload_bytes: int
 
 
+@dataclass(frozen=True, slots=True)
+class Pq2Geometry:
+    """Planes of one PQ2_0_F16S matrix, mirroring ``pq2_geometry`` in C++.
+
+    A code plane of ``N * K / 16`` little-endian 32-bit words, then a scale
+    plane of ``N * K / 128`` binary16 values, then a single signed Hadamard
+    vector of ``K`` bytes; each plane is 256-byte aligned.
+    """
+
+    n: int
+    k: int
+    groups_per_row: int
+    code_plane_bytes: int
+    scale_plane_offset: int
+    scale_plane_bytes: int
+    sign_plane_offset: int
+    sign_plane_bytes: int
+    payload_bytes: int
+
+
 CONTIGUOUS_LE_V1 = Layout(
     "contiguous-le-v1", 256, frozenset(("BF16", "FP32", "I32"))
 )
@@ -108,6 +129,7 @@ ROW_SCALE_V1 = Layout(
     frozenset(("FP8_E4M3FN_ROW_BF16S",)),
 )
 GGML_K256_V1 = Layout("ggml-k256-v1", 256, frozenset(("GGML_K",)))
+PQ2_GROUP_K128_V1 = Layout("pq2-group-k128-v1", 256, frozenset(("PQ2_0_F16S",)))
 BLOCKSCALE_M128_K128_V1 = Layout(
     "blockscale-m128-k128-v1", 256, frozenset(("FP8_E4M3FN_BLOCK128_BF16S",))
 )
@@ -121,6 +143,7 @@ LAYOUTS = MappingProxyType(
             BLOCKSCALE_K16_M128X4_V1,
             ROW_SCALE_V1,
             GGML_K256_V1,
+            PQ2_GROUP_K128_V1,
             BLOCKSCALE_M128_K128_V1,
         )
     }
@@ -281,6 +304,36 @@ def fp8_block_geometry(
     return Fp8BlockGeometry(n, k, codes, offset, scales, offset + scales)
 
 
+def pq2_geometry(
+    format: str | Pq2Format, shape: Sequence[int]
+) -> Pq2Geometry:
+    spec = _format(format)
+    if not isinstance(spec, Pq2Format):
+        raise ValueError("pq2-group-k128-v1 requires PQ2_0_F16S")
+    n, k = _shape(shape, rank=2)
+    if k % spec.group_size:
+        raise ValueError(
+            "pq2-group-k128-v1 requires K divisible by the "
+            f"{spec.group_size}-column scale group"
+        )
+    code_plane_bytes = n * k // 4
+    scale_plane_offset = align_up(code_plane_bytes, PLANE_ALIGNMENT)
+    scale_plane_bytes = n * (k // spec.group_size) * 2
+    sign_plane_offset = align_up(scale_plane_offset + scale_plane_bytes, PLANE_ALIGNMENT)
+    sign_plane_bytes = k
+    return Pq2Geometry(
+        n=n,
+        k=k,
+        groups_per_row=k // spec.group_size,
+        code_plane_bytes=code_plane_bytes,
+        scale_plane_offset=scale_plane_offset,
+        scale_plane_bytes=scale_plane_bytes,
+        sign_plane_offset=sign_plane_offset,
+        sign_plane_bytes=sign_plane_bytes,
+        payload_bytes=sign_plane_offset + sign_plane_bytes,
+    )
+
+
 def encoded_size(
     layout: str | Layout,
     format: str | NumericFormat,
@@ -326,6 +379,10 @@ def encoded_size(
         return row_scale_geometry(numeric_spec, shape).payload_bytes
     if layout_spec is BLOCKSCALE_M128_K128_V1:
         return fp8_block_geometry(numeric_spec, shape).payload_bytes
+    if layout_spec is PQ2_GROUP_K128_V1:
+        if not isinstance(numeric_spec, Pq2Format):
+            raise ValueError("pq2-group-k128-v1 requires PQ2_0_F16S")
+        return pq2_geometry(numeric_spec, shape).payload_bytes
     raise ValueError(f"unsupported tensor layout: {layout_spec.name!r}")
 
 
