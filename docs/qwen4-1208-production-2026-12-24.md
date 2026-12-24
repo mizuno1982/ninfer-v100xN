@@ -175,6 +175,14 @@ Operational rules that the two real-machine validation rounds established:
   gateway traffic arriving in that window is cancelled by the client after ≈120 s. Serving a
   1M stack behind a shared gateway needs a separate port or `--max-concurrency 2`.
 
+Final state at the end of the round: after the 1M measurements the standby was stopped with
+`down.sh` at 18:27 CST and production was restored and verified — HTTP 200 on `/v1/models`, a
+real chat completion returning content, and `--max-context 393216 --max-concurrency 4` still in
+force. The standby container was removed while `/data/docker-compose/ninfer-1208-standby/` and
+its `.env` were kept intact, so `up.sh` recreates it in 31–38 s. This is the intended steady
+state of a standby service: stopped by default, started when a long-context or multimodal job
+needs it.
+
 ## Reproducing
 
 The probes are `eval/qwen4_needle_1m_probe.py` and `eval/qwen4_prefix_reuse_probe.py`. They are
