@@ -21,6 +21,7 @@ comparison, CUDA 12.8 build and API launch. Other hardware and experiments have 
 | [WSL2](wsl/README.md) | experimental V100 TP2 deployment, measured bottlenecks and 0.2.0 adaptation work |
 | [Other V100 measurements](performance-v100.md) | official NVFP4, Q4_K_M, transport and prefix-cache controls |
 | [RAM-KV / PP2 experiments](experiments.md) | approximate retrieval and layer-pipeline measurements |
+| [Qwen4 1208 on 2x V100](qwen4-1208-production-2026-12-24.md) | 1M-context validation, the RAM-KV preset, the production 384K/4-slot decision and the standby 1208 orchestration |
 | [Alternative models / Vision](alternatives.md) | Q4_K_M conversion and opt-in official-NVFP4 Vision |
 | [V100 implementation](v100-implementation.md) | kernel, transport and verification details |
 | [V100 decode research / 项目调研](v100-decode-survey.md) | public V100 projects, kernel sources, and prioritized candidates for further decode optimization |
@@ -88,3 +89,5 @@ Pending implementation work:
 The experimental Qwen4 trial supports text, native GPU image/video, function tools and MTP through the Engine and HTTP serving route. See the [active adaptation reference](qwen4-release.md) for qualification and the [launcher guide](gui.md) for the 27B / 35B selector.
 
 The [Qwen4 v0.4.2 release report](qwen4-release.md) collects the TP2 and TP4 MTP 1208 results, the five-mode 2K/85K matrix, adaptive full completions and concurrency limits.
+
+The [2026-12-24 1208 production round](qwen4-1208-production-2026-12-24.md) measures the same 1208 artifact on two V100s against the deployed v3 artifact: a 1,048,576-token window with 6/6 deep-needle recall, the RAM-KV reuse boundary and its ≈30 µs/token restore cost, the production `--max-context 393216 --max-concurrency 4` decision, and the standby 1208 orchestration. Its [中文长文记录](qwen4-1208-production-2026-12-24.zh-CN.md) keeps the original round log; the raw outputs are in [`eval/results/qwen4-1208-v100x2-2026-12-24/`](../eval/results/qwen4-1208-v100x2-2026-12-24/results.md).

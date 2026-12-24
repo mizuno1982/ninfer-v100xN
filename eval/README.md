@@ -429,6 +429,48 @@ eval/.venv/bin/python tools/tp2/summarize_needle_1m.py \
 
 Scoring and the `prompt_template` override are the 262k suite's, unchanged.
 
+### Qwen4-35B-A3B 1208 on 2x V100: 1M context and prefix reuse
+
+Two plain HTTP probes measure the 1208 artifact on two Tesla V100-SXM2 16 GB cards with a
+1,048,576-token window and the RAM-KV preset. They need no repository build and no tokenizer;
+the server is started separately and they talk to it over `/v1/chat/completions`.
+
+```bash
+# 1M needle sweep: six needles at 0 / 10 / 25 / 50 / 75 / 99.5 % depth.
+# Needs a server with --max-context 1048576 --ram-kv-window 286720 --ram-kv-ratio 1
+# --ram-kv-budget-bytes 32000000000 --max-concurrency 1.
+python3 eval/qwen4_needle_1m_probe.py \
+  --base-url http://127.0.0.1:8080/v1 \
+  --model Qwen4-35B-A3B-NVFP4-MTP1208 \
+  --out eval/results/qwen4-1208-v100x2-2026-12-24/needle-1m.requests.jsonl
+
+# Prefix-reuse boundary at 150K / 300K / 600K / 1M tokens, two questions per document.
+python3 eval/qwen4_prefix_reuse_probe.py \
+  --base-url http://127.0.0.1:8080/v1 \
+  --model Qwen4-35B-A3B-NVFP4-MTP1208 \
+  --container ninfer-1208-standby \
+  --out eval/results/qwen4-1208-v100x2-2026-12-24/prefix-reuse.requests.jsonl
+```
+
+The needle corpus is deterministic: one fixed filler index (71) and a fixed needle schedule, so the
+prompt lands at 999,466–999,467 tokens and two runs are comparable. Do not substitute filler text
+whose length depends on a run-specific tag -- that moves the token count and silently invalidates a
+comparison between runs.
+
+`cache=` and `reuse=` are server-side fields and are not part of the API response. They are read
+from the container log, which is the authoritative record:
+
+```bash
+docker logs ninfer-1208-standby 2>&1 | grep -E '\[req 11[3-9]\]|\[req 12[0-7]\]'
+```
+
+The client wall time alone cannot distinguish a cache hit from a fast prefill, so the log rows are
+the result and the client timing is supporting evidence.
+
+The measured round, its verdicts and the production decision it produced are in
+[`docs/qwen4-1208-production-2026-12-24.md`](../docs/qwen4-1208-production-2026-12-24.md); the raw
+outputs are in [`eval/results/qwen4-1208-v100x2-2026-12-24/`](results/qwen4-1208-v100x2-2026-12-24/results.md).
+
 ## Progress And Logs
 
 TTY runs use a live display with dataset phase, completed/total units, elapsed time, rate, and ETA.

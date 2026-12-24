@@ -1,0 +1,8 @@
+{"depth_tok": 5, "depth_frac": 0.0, "name": "north vault", "code": "7741", "ok": true, "prompt_tokens": 298829, "completion_tokens": 37, "wall_s": 89.86, "finish": "stop", "answer": "7741", "error": null}
+{"depth_tok": 30000, "depth_frac": 0.1002, "name": "east silo", "code": "2385", "ok": true, "prompt_tokens": 298830, "completion_tokens": 39, "wall_s": 7.33, "finish": "stop", "answer": "2385", "error": null}
+{"depth_tok": 60000, "depth_frac": 0.2005, "name": "west annex", "code": "9016", "ok": true, "prompt_tokens": 298829, "completion_tokens": 37, "wall_s": 2.93, "finish": "stop", "answer": "9016", "error": null}
+{"depth_tok": 90000, "depth_frac": 0.3007, "name": "south tower", "code": "4472", "ok": true, "prompt_tokens": 298829, "completion_tokens": 37, "wall_s": 2.97, "finish": "stop", "answer": "4472", "error": null}
+{"depth_tok": 120000, "depth_frac": 0.4009, "name": "central archive", "code": "6183", "ok": true, "prompt_tokens": 298829, "completion_tokens": 37, "wall_s": 2.97, "finish": "stop", "answer": "6183", "error": null}
+{"depth_tok": 160000, "depth_frac": 0.5346, "name": "upper lab", "code": "5509", "ok": true, "prompt_tokens": 298829, "completion_tokens": 37, "wall_s": 2.99, "finish": "stop", "answer": "5509", "error": null}
+{"depth_tok": 220000, "depth_frac": 0.7351, "name": "lower dock", "code": "3267", "ok": true, "prompt_tokens": 298829, "completion_tokens": 37, "wall_s": 2.98, "finish": "stop", "answer": "3267", "error": null}
+{"depth_tok": 295000, "depth_frac": 0.9856, "name": "auxiliary plant", "code": "8144", "ok": true, "prompt_tokens": 298829, "completion_tokens": 37, "wall_s": 2.98, "finish": "stop", "answer": "8144", "error": null}

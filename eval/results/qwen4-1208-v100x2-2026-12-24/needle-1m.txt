@@ -1,0 +1,19 @@
+目标 1000000 token，端口 8080，模型 Qwen4-35B-A3B-NVFP4-MTP1208
+[内存] 开测前 MemAvailable = 34.07 GiB
+[CPT] 400,000 字符 → 70330 token ⇒ 5.6875 字符/token
+[文档] 5,687,473 字符（≈1,000,000 token），开始逐针提问
+{"depth_tok": 1, "depth_frac": 0.0, "name": "north vault", "code": "7741", "ok": true, "prompt_tokens": 999466, "completion_tokens": 37, "wall_s": 672.63, "finish": "stop", "req_mb": 5.69, "mem_avail_gb": 21.52, "answer": "7741", "error": null}
+{"depth_tok": 100000, "depth_frac": 0.1, "name": "east silo", "code": "2385", "ok": true, "prompt_tokens": 999467, "completion_tokens": 39, "wall_s": 678.44, "finish": "stop", "req_mb": 5.69, "mem_avail_gb": 23.06, "answer": "2385", "error": null}
+{"depth_tok": 250000, "depth_frac": 0.25, "name": "west annex", "code": "9016", "ok": true, "prompt_tokens": 999466, "completion_tokens": 37, "wall_s": 40.89, "finish": "stop", "req_mb": 5.69, "mem_avail_gb": 10.78, "answer": "9016", "error": null}
+{"depth_tok": 500000, "depth_frac": 0.5, "name": "south tower", "code": "4472", "ok": true, "prompt_tokens": 999466, "completion_tokens": 37, "wall_s": 30.5, "finish": "stop", "req_mb": 5.69, "mem_avail_gb": 10.75, "answer": "4472", "error": null}
+{"depth_tok": 750000, "depth_frac": 0.75, "name": "central archive", "code": "6183", "ok": true, "prompt_tokens": 999466, "completion_tokens": 37, "wall_s": 30.36, "finish": "stop", "req_mb": 5.69, "mem_avail_gb": 10.71, "answer": "6183", "error": null}
+{"depth_tok": 995000, "depth_frac": 0.995, "name": "upper lab", "code": "5509", "ok": true, "prompt_tokens": 999466, "completion_tokens": 37, "wall_s": 30.44, "finish": "stop", "req_mb": 5.69, "mem_avail_gb": 10.7, "answer": "5509", "error": null}
+==== 1M 深度扫描：6/6 召回 ====
+  depth=      1 (0%) ok=Y wall=672.63s prompt_tok=999466 mem_avail=21.52GiB
+  depth= 100000 (10%) ok=Y wall=678.44s prompt_tok=999467 mem_avail=23.06GiB
+  depth= 250000 (25%) ok=Y wall=40.89s prompt_tok=999466 mem_avail=10.78GiB
+  depth= 500000 (50%) ok=Y wall=30.5s prompt_tok=999466 mem_avail=10.75GiB
+  depth= 750000 (75%) ok=Y wall=30.36s prompt_tok=999466 mem_avail=10.71GiB
+  depth= 995000 (100%) ok=Y wall=30.44s prompt_tok=999466 mem_avail=10.7GiB
+[内存] 结束 MemAvailable = 10.7 GiB（开测前 34.07）
+---- 服务端日志（KV 相关）----

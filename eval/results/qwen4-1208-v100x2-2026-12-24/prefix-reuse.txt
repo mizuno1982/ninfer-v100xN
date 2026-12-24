@@ -1,0 +1,17 @@
+
+=== 文档 150,000 token（853,125 字符）===
+  第1问 wall=39.06s prompt=149939 finish=stop
+  第2问 wall=5.83s prompt=149941 finish=stop
+
+=== 文档 300,000 token（1,706,250 字符）===
+  第1问 wall=53.1s prompt=299846 finish=stop
+  第2问 wall=8.55s prompt=299848 finish=stop
+
+=== 文档 600,000 token（3,412,500 字符）===
+  第1问 wall=152.37s prompt=599660 finish=stop
+  第2问 wall=18.03s prompt=599662 finish=stop
+
+==== 前缀复用边界汇总 ====
+  文档   150,000 tok → 第2问 cache=None reuse=None wall=5.83s
+  文档   300,000 tok → 第2问 cache=None reuse=None wall=8.55s
+  文档   600,000 tok → 第2问 cache=None reuse=None wall=18.03s
