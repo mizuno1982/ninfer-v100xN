@@ -31,6 +31,13 @@ Raw outputs in this directory:
 | `conc-prod-v3-384k-c4.jsonl` | production v3 `--max-context 393216 --max-concurrency 4` concurrency sweep |
 | `conc-prod-v3-384k-c8.jsonl` | production v3 384K/8-slot control sweep |
 | `conc-1208-warm.jsonl` | 1208 warm concurrency sweep |
+| `engine-gate-max-concurrency-2.txt` | 1208 startup with `--max-concurrency 2`: exit code 1 and the engine rejection line |
+| `conc-1208-c1-ctx1m.json` | 1208 single-slot probe at `--max-context 1048576` (server-attributed) |
+| `conc-1208-c1-ctx512k.json` | the same probe at `--max-context 524288` |
+| `conc-1208-c1-probe.json` | output of the published `eval/qwen4_concurrency_probe.py` against the live standby |
+| `ctx512k-xlong-mega.jsonl` | 298,799-token document accepted and the 880K-token document rejected at 512K |
+| `pend-600000.json` | queued request behind a busy slot, `--pending-timeout-ms 600000` |
+| `pend-30000.json` | queued request behind a busy slot, `--pending-timeout-ms 30000` |
 
 ## 1. One-million-token context is accepted and recalled (6/6)
 
@@ -140,7 +147,65 @@ A 298,799-token document was answered correctly through the new production confi
 83.4 s. Long / vlong prefill measured 4,180 / 3,850 tok/s and decode 144.0 / 143.8 / 149.3 tok/s;
 MTP accept rate 88.2 / 78.9 / 87.3%.
 
-## 7. Caveats
+## 7. The concurrency ceiling of this stack is one, and it is an engine gate
+
+Starting the 1208 image with `--max-concurrency 2` loads the model and then exits with code 1:
+
+```
+[2026-12-24 21:03:41.921] [error] ninfer-serve: Qwen4 requires SM70 TP1/2/4 PP1,
+    concurrency above one only for TP4 text, and native QSA/RoPE with INT8 group-64 KV
+```
+
+(`engine-gate-max-concurrency-2.txt`). Qwen4 admits more than one active request only in a **TP4
+text** domain, which two V100 cards cannot form, so the ceiling of this stack is 1. The gate is
+independent of the context size: `--max-concurrency 2` was rejected at 1M, 512K and 256K alike.
+The deployed production build serves the same workload with `--max-concurrency 4` (271.7 tok/s
+aggregate), so this is a limitation of the v0.4.2 Qwen4 route, not of the hardware.
+
+### Single-stream at 1M vs 512K
+
+Same host, same instance, same prompts, greedy:
+
+| metric (C=1) | ctx 1M | ctx 512K | delta |
+|---|---:|---:|---:|
+| short, cold prefill | 2,123 tok/s | 2,098 tok/s | −1.2% |
+| short, cold decode | 365.0 tok/s | 356.6 tok/s | −2.3% |
+| medium, cold prefill | 4,750 tok/s | 4,732 tok/s | −0.4% |
+| medium, cold decode | 246.2 tok/s | 246.1 tok/s | −0.0% |
+| warm decode, short | 383.8 tok/s | 382.7 tok/s | −0.3% |
+| warm decode, medium | 253.5 tok/s | 253.2 tok/s | −0.1% |
+
+Halving the window costs nothing measurable. What it costs is the document ceiling and the slot
+occupancy: the 298,799-token document still runs at 512K (prefill 3,346.8 tok/s, TTFT 89.6 s,
+decode 227.9 tok/s) while the 880K-token document is rejected with **HTTP 400**
+(`ctx512k-xlong-mega.jsonl`), the resident KV pool grows from 140,864 to 205,824 tokens, and the
+worst-case slot occupancy falls from ≈11 min to ≈3.5–5.5 min.
+
+### One slot means queueing, and the queue has a timeout
+
+With the slot occupied by a 298,799-token request, a short request submitted 8 s later:
+
+| `--pending-timeout-ms` | outcome |
+|---:|---|
+| 600000 | waited **86.4 s** → **HTTP 200** (`pend-600000.json`) |
+| 30000 | **HTTP 503** after **30.2 s** (`pend-30000.json`): `{"error":{"code":"request_queue_timeout","message":"inference request expired while waiting for admission","type":"server_error"}}` |
+
+The gateway timeout of this deployment (120 s) is shorter than the 600 s queue timeout, so a queued
+request is cancelled by the *client* while the server keeps queueing it. Set the pending timeout at
+or below the client timeout to get an explicit failure instead of a silent one.
+
+### Overlapping requests stay serialized
+
+Two short requests submitted simultaneously on the one-slot server
+(`conc-1208-c1-probe.json`): the first is served immediately (TTFT 28.5 ms), the second waits for
+it (TTFT 733.9 ms, i.e. the first request's whole wall time) and the scheduler never reports more
+than `max_running=1`.
+
+The standby therefore ships two profiles, switched with `deploy/standby-1208/use-profile.sh`:
+`group-c` (1M, default) and `agent-512k` (512K, same single-stream rates, shorter slot occupancy,
+documents above 512K rejected).
+
+## 8. Caveats
 
 - **1M is capability, not throughput.** The 1208 + RAM-KV + 1M preset is the maximum-context
   configuration, not the maximum-productivity one. Real workloads here top out at 256K tokens, so
@@ -148,10 +213,12 @@ MTP accept rate 88.2 / 78.9 / 87.3%.
 - **RAM-KV needs host memory.** The 1M archive costs ≈19–23 GiB of host RAM (MemAvailable fell
   from 34.07 GiB to 10.70 GiB during the sweep). The 32 GB budget fits, but only with the
   production stack stopped — two 46 GB weight sets cannot live on 2x16 GB at the same time.
-- **`--max-concurrency 1` serializes everything.** During the 1M sweep the standby held the only
+- **One slot serializes everything.** During the 1M sweep the standby held the only
   slot for ≈11 min per cold request; gateway traffic arriving in that window was cancelled by the
-  client after ≈120 s (req 114, 116, 117 in `server-request-rows-113-127.txt`). Serving a
-  1M-context stack behind a shared gateway needs a separate port or `--max-concurrency 2`.
+  client after ≈120 s (req 114, 116, 117 in `server-request-rows-113-127.txt`). The Qwen4 route of
+  this engine refuses more than one active request (§7), so the ways out are a shorter slot
+  occupancy (the 512K profile), a shorter pending timeout, or a separate port — not a higher
+  `--max-concurrency`.
 - **The probes are single-stream.** Every number above is one request at a time; aggregate
   throughput claims come from the separate concurrency sweeps.
 - **CPU vision is expensive.** The 1208 artifact carries a 333-tensor BF16 ViT tower (27 blocks,

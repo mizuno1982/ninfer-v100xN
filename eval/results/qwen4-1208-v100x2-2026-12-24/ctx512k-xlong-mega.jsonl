@@ -1,0 +1,3 @@
+{"tag": "ctx512k", "scenario": "xlong", "finish": "output_limit", "prompt": 298799, "gen": 128, "cache": 0, "reuse": "full_reset", "ttft_ms": 89610, "prefill_tps": 3346.8, "decode_tps": 227.9, "wall_s": 90.17, "spec_kind": "mtp", "spec_tok_per_round": 3.34, "spec_accept_pct": 60.1, "wall_s_client": 90.27, "prompt_tokens_client": 298799, "completion_tokens": 128, "http_status": 200}
+{"tag": "ctx512k", "scenario": "mega", "error": "HTTP Error 400: Bad Request"}
+{"tag": "ctx512k", "scenario": "quality", "detail": [["capital", true], ["arith", true], ["needle64k", true]], "all_ok": true}

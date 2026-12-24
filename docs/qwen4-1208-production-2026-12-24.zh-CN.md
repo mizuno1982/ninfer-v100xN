@@ -613,6 +613,93 @@ standby 容器已移除，但**编排目录 `/data/docker-compose/ninfer-1208-st
 
 ---
 
+## 7. 并发档位实测（2026-12-24 20:07–21:05）：`--max-concurrency 2` 被引擎门禁挡死
+
+用户提问：**「NINFER_MAX_CONCURRENCY=2，然后上下文适当调小，看看并发能否正常启用，单流会不会降低」**
+（在 1208 standby 上做 A/B）。
+
+### 7.1 结论先行
+
+| 问题 | 答案 |
+|---|---|
+| 并发 2 能不能启用 | **不能**。不是配置问题，是引擎硬门禁 |
+| 上下文调小后单流会不会掉 | **不会，零损失**（差异 < 1%） |
+| 上下文调小的真实代价 | >512K token 的文档直接被拒（HTTP 400） |
+
+### 7.2 引擎门禁（决定性证据）
+
+把 `--max-concurrency 2` 交给 v0.4.2，容器**加载完模型直接退出**（6 秒），日志：
+
+```
+[2026-12-24 20:12:02.174] [error] ninfer-serve: Qwen4 requires SM70 TP1/2/4 PP1,
+    concurrency above one only for TP4 text, and native QSA/RoPE with INT8 group-64 KV
+```
+
+⇒ **Qwen4 的并发 >1 只有 TP4 text 才允许**。本机 2× V100 凑不出 4 卡 ⇒ 这套栈的并发上限就是 1。
+
+三次试跑全部被同一句话挡下，**与上下文大小无关**：
+
+| 试跑 | max-concurrency | max-context | 结果 |
+|---|---|---|---|
+| R1 | 2 | 1048576 | 启动失败（6 s 退出，同一条门禁） |
+| R1b | 2 | 262144 | 启动失败（6 s 退出，同一条门禁） |
+| R2 | 1 | 524288 | ✅ 正常启动（18 s 就绪） |
+
+> 注：现网 v3 fork 的 Qwen4（IQ4_XS 工件）**支持** `--max-concurrency 4`（方案 A 已实测 270.3 t/s）。
+> 门禁是 v0.4.2 官方镜像这条 Qwen4 路径的性质，与 1208 工件无关、与上下文无关。
+
+### 7.3 单流对照：上下文减半，单流零损失
+
+同机、同实例、同一批提示词（`bench.py` 的 short / medium，greedy）：
+
+| 指标（C=1） | ctx 1M | ctx 512K | 差异 |
+|---|---|---|---|
+| short 冷 prefill | 2,123 t/s | 2,098 t/s | −1.2% |
+| short 冷 decode | 365.0 t/s | 356.6 t/s | −2.3% |
+| medium 冷 prefill | 4,750 t/s | 4,732 t/s | −0.4% |
+| medium 冷 decode | 246.2 t/s | 246.1 t/s | −0.0% |
+| warm decode short | 383.8 t/s | 382.7 t/s | −0.3% |
+| warm decode medium | 253.5 t/s | 253.2 t/s | −0.1% |
+| 重叠两请求 | `max_running=1`、`waiting=1`，第二个等 ≈0.8 s（复测 TTFT 28.5 ms → 733.9 ms） | 同左 | 一样串行 |
+
+⇒ **上下文从 1M 砍到 512K，单流吞吐与 TTFT 都没有实质损失**；但**并发依旧只有 1**。
+
+ctx 512K 下 298,799 token 文档照常跑（prefill 3,346.8 t/s、TTFT 89.6 s、decode 227.9 t/s），
+880K token 文档 **HTTP 400 Bad Request**（被 524,288 的上限挡住）。
+KV 常驻池随 auto 解析从 140,864 涨到 205,824 token（max-context 越小，留给 KV 的余量越多）。
+
+### 7.4 唯一还能动的杠杆：排队超时
+
+C=1 下"并发"只能是排队，排队语义由 `--pending-timeout-ms` 决定。实测（长请求占槽 90 s，8 s 后发小请求）：
+
+| `--pending-timeout-ms` | 排队中的小请求 |
+|---|---|
+| 600000（默认档） | 等 86.4 s → **HTTP 200 成功**（长请求一结束立刻放行） |
+| 30000 | 30.2 s → **HTTP 503 `request_queue_timeout`**："inference request expired while waiting for admission" |
+
+⇒ 现网网关超时 120 s < 排队超时 600 s，排队请求会被**客户端**先掐断、服务端还在替它排队；
+想要"快速失败 + 明确错误"就把 `NINFER_PENDING_TIMEOUT_MS` 调小到 ≤ 客户端超时。
+
+两档都用发布版探针 `eval/qwen4_pending_queue_probe.py` 在线上 standby 复测过（原始记录
+`eval/results/qwen4-1208-v100x2-2026-12-24/pend-600000.json` 与 `pend-30000.json`）；
+表里是复测值，与首次控制台记录的 87.3 s / 30.6 s 相差在 0.5 s 内。
+
+### 7.5 落地的常备编排（已实施）
+
+* standby 恢复到**实测最好的一组**（group-c：ctx 1048576 / C=1 / prefix 1048576），
+  启动横幅 `KV capacity auto resolved=140864 tokens`（与 1M 实测时一致），`/v1/models` 200、真实 chat `PONG`。
+* 新增第二档 `profile-agent-512k.env`（ctx 524288 / C=1 / prefix 524288）+ 切换脚本 `use-profile.sh`：
+  单流零损失、最坏槽位占用减半，代价是 >512K 文档不可用。
+* `README.md` 已补 §三之三（并发结论 + 两档对照 + 排队语义）与修订后的第 3 条。
+
+数据（已随文档发布到 `mizuno1982/ninfer-v100xN` 的 `eval/results/qwen4-1208-v100x2-2026-12-24/`）：
+`conc-1208-c1-ctx1m.json`、`conc-1208-c1-ctx512k.json`、`conc-1208-c1-probe.json`、
+`engine-gate-max-concurrency-2.txt`、`ctx512k-xlong-mega.jsonl`、`pend-600000.json`、`pend-30000.json`；
+探针脚本为 `eval/qwen4_concurrency_probe.py` 与 `eval/qwen4_pending_queue_probe.py`，
+standby 编排为 `deploy/standby-1208/`。
+
+---
+
 ## 附录 A：关键复现命令
 
 ```bash
@@ -665,3 +752,4 @@ ssh $K mikko@172.18.0.1 'cd /data/docker-compose/ninfer-v042-qwen4-1208-test && 
 
 *本报告所有数字均来自 2026-12-24 06:38–12:37 CST 的实测，无外推。现网已于 10:47 按方案 A 切换（384K / 4 槽），10:47:18 就绪并通过 HTTP 200 + 并发复测（270.3 / 245.8 t/s）+ 长文档验证（298,799 tok → 200）；另于 12:03–12:07 完成 1208 standby 编排的真机验证（§6），并于 12:13–12:17 在统一到 8080 端口后复跑一轮（性能偏差 <1.5%），12:29–12:37 应用户要求现场启用 standby 并把模型 id 改名为 `Qwen4-35B-A3B-NVFP4-MTP1208`（改名后 20 秒就绪，200/404 校验通过）；现网分别于 12:07:28 与 12:17:31 恢复并验活；15:35–16:07 完成 1M 上下文端到端实测（6/6 深度针），**18:27 按用户要求 `down.sh` 恢复现网并验活（22 秒，参数仍是方案 A，真实 chat 200），standby 归档停机、编排文件完整保留待用**。*
 *上下文/并发结论以 **Run 18**（统一负载、新容器、GPU 取证无降频）为准，并已由上线后的现网实例复现（误差 <0.6%）；Run 15/16/17 中因 nonce 不同或被崩溃候选污染的数据已在 §2 发现 8 末尾标注作废。*
+*另：**20:07–21:05 完成 1208 standby 的并发档位实测（§7）** —— `--max-concurrency 2` 被 v0.4.2 引擎硬门禁拒绝（"Qwen4 … concurrency above one only for TP4 text"，与上下文大小无关，2 卡无法 TP4），standby 因此保持 C=1；实测上下文 1M→512K **单流零损失**（<1%），代价是 >512K 文档被 HTTP 400 拒；新增 `profile-agent-512k.env` + `use-profile.sh` 双档切换。standby 已复原为 group-c（1M）并验活，现网保持停机状态（standby 占用 8080）。*

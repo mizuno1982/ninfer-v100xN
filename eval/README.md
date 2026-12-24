@@ -471,6 +471,46 @@ The measured round, its verdicts and the production decision it produced are in
 [`docs/qwen4-1208-production-2026-12-24.md`](../docs/qwen4-1208-production-2026-12-24.md); the raw
 outputs are in [`eval/results/qwen4-1208-v100x2-2026-12-24/`](results/qwen4-1208-v100x2-2026-12-24/results.md).
 
+### Qwen4-35B-A3B 1208: the concurrency ceiling and the pending queue
+
+The Qwen4 route of NInfer v0.4.2 admits more than one active request only in a TP4 text domain, so
+on two cards the ceiling is one. Two probes make that measurable instead of asserted.
+
+`eval/qwen4_concurrency_probe.py` runs single-stream scenarios and a pair of genuinely overlapping
+requests, and — when `--log-jsonl` points at the server's `--request-log-jsonl` file — attributes
+every row to the server's own `request_done` record (`cache=`, `reuse=`, prefill and decode rates):
+
+```bash
+python3 eval/qwen4_concurrency_probe.py \
+  --base-url http://127.0.0.1:8080/v1 \
+  --model Qwen4-35B-A3B-NVFP4-MTP1208 \
+  --log-jsonl /data/docker-compose/ninfer-1208-standby/data/logs/requests.jsonl \
+  --mode all --scenarios short,medium --repeat 2 \
+  --overlap-spec short:short-a,short:short-b \
+  --out eval/results/qwen4-1208-v100x2-2026-12-24/conc-1208-c1-probe.json
+```
+
+`--overlap-spec` takes one `scenario:tag` pair per request; two entries produce two simultaneous
+requests. On a one-slot server the second one waits for the first (TTFT 28.5 ms vs 733.9 ms) and
+the scheduler never reports more than `max_running=1`.
+
+`eval/qwen4_pending_queue_probe.py` measures what a client sees when the single slot is busy. It
+starts a long request in the background, waits `--settle-s`, then times a short request that has to
+queue behind it:
+
+```bash
+python3 eval/qwen4_pending_queue_probe.py \
+  --base-url http://127.0.0.1:8080/v1 \
+  --model Qwen4-35B-A3B-NVFP4-MTP1208 \
+  --pending-timeout-ms 600000 \
+  --out eval/results/qwen4-1208-v100x2-2026-12-24/pend-600000.json
+```
+
+With `--pending-timeout-ms 600000` the queued request waited 86.4 s and answered **HTTP 200**; with
+`30000` it failed after 30.2 s with **HTTP 503** and
+`{"error":{"code":"request_queue_timeout", ...}}`. The queue timeout must stay below the client
+timeout, otherwise the client cancels the request while the server keeps queueing it.
+
 ## Progress And Logs
 
 TTY runs use a live display with dataset phase, completed/total units, elapsed time, rate, and ETA.

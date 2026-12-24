@@ -1,0 +1,202 @@
+# ============================================================================
+# ninfer v0.4.2 × Qwen4-35B-A3B MTP 1208（FC32）— 常备编排（standby）
+# 目录：/data/docker-compose/ninfer-1208-standby
+#
+# 用途：平时偶尔切过去用。与现网 ninfer-all-qwen4 **互斥**（两块 V100 显存
+#       装不下两套权重），切换用同目录的 up.sh / down.sh 一键完成。
+#
+# ★ 为什么是这个配置：本轮 A/B 里 1208 栈测过的 5 组里，这是性能最好的一组
+#   （官方 tp2-mtp4-1m RAM-KV preset = 测试矩阵里的 C 组）。实测（2026-12-24）：
+#     单流 decode   short 346.6 / medium 318.3 / long 316.1 / vlong 278.2 t/s
+#                   （现网 v3 同场景 157.9 / 150.1 / 143.7 / 149.1 → 2.2×）
+#     预检 prefill   medium 4,726 / long 4,360 / vlong 3,674 t/s（与现网持平或更好）
+#     MTP 接受率     medium 87.5 / turn2 87.7 / decode 91.6 / long 81.7 %
+#     上下文         1M（现网 v3 为 384K）
+#     299K 文档      8/8 深度针召回，首次预检 92.7 s、decode 247 t/s，
+#                    同文档后续追问 TTFT 2.97–7.39 s（前缀缓存命中）
+#   ⚠️ 唯一失分项：QA 33 题门禁里 G_budget（max_tokens=2048）不过 ——
+#     NVFP4 的 thinking 比现网 IQ4_XS 长 1.8×，小预算会拿到空 content。
+#     客户端 max_tokens 请给 ≥4096（8192 起能正常 finish=stop）。
+#
+# ★ 选型理由（C 组 vs 同栈其它组）：
+#   - w16 base + RAM-KV（D 组）不行：接受率被 RAM-KV 摧毁（medium 71.9→53.9），
+#     1208 才是 RAM-KV 的使能件（必须成对）。
+#   - v0.4.2 生产风格档（B 组）预检只有 553 t/s，明显慢于现网 v3，不留。
+#
+# 用法：
+#   ./up.sh      # 停现网 → 起 1208 standby → 等就绪并验活
+#   ./down.sh    # 停 standby → 恢复现网 → 等就绪并验活
+#   ./status.sh  # 看当前跑的是哪一套
+# 服务地址：http://127.0.0.1:8080 （与现网同端口：两套互斥，同一时刻只跑一个）
+# API：      Authorization: Bearer $NINFER_API_KEY（同现网 key）
+# ⚠️ restart: "no" 是刻意的：standby 绝不自动拉起，否则主机重启会和现网抢 GPU。
+#    现网容器是 restart: unless-stopped（自动拉起），优先级更高。
+# ============================================================================
+
+name: ninfer-1208-standby
+
+services:
+  ninfer:
+    image: ${NINFER_IMAGE:-ninfer-v100:0.4.2}
+    container_name: ninfer-1208-standby
+    # 手工启停的备用件：永不自动启动（主机重启时让位给现网）
+    restart: "no"
+    # host 网络：与现网 ninfer-all 部署一致（NCCL 走 lo，P2P 走 PCIe）
+    network_mode: host
+    ipc: host
+    shm_size: ${NINFER_SHM_SIZE:-32g}
+    stop_grace_period: 60s
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      NVIDIA_VISIBLE_DEVICES: ${NINFER_DEVICES:-0,1}
+      CUDA_VISIBLE_DEVICES: ${NINFER_DEVICES:-0,1}
+      NVIDIA_DRIVER_CAPABILITIES: "compute,utility"
+      NCCL_SOCKET_IFNAME: ${NCCL_SOCKET_IFNAME:-lo}
+      NCCL_IB_DISABLE: "1"
+      NCCL_P2P_DISABLE: "0"
+      NCCL_DEBUG: ${NCCL_DEBUG:-WARN}
+      # healthcheck 里 $${NINFER_API_KEY} 是在**容器内**展开的，必须真的存在于
+      # 容器环境里，否则走无认证分支 → 401 → 容器 unhealthy。
+      NINFER_API_KEY: ${NINFER_API_KEY:-}
+    volumes:
+      # 模型仓库（只读）
+      - /data/models/Ninfer:/models:ro
+      - /data/build/ninfer-convert/output:/ninfer-model:ro
+      # 1208 工件（FC32 base + mtp-1208 delta 合成产物，只读）
+      - /data/models/Ninfer/tuxjhtd/Qwen4-35B-A3B-NVFP4-NInfer:/ninfer-model-1208:ro
+      # 请求日志 / 吞吐日志（./data/logs/requests.jsonl 无内建轮转，需定期归档）
+      - ./data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    entrypoint:
+      - /opt/ninfer/bin/ninfer-serve
+    command:
+      # --- 模型（容器内路径，必填）---
+      - ${NINFER_MODEL:?NINFER_MODEL 必须设置为容器内 .ninfer 路径}
+      # --- API ---
+      - --host
+      - 0.0.0.0
+      - --port
+      - "${NINFER_PORT:-8080}"
+      - --model-id
+      - "${NINFER_MODEL_ID:-Qwen4-35B-A3B-NVFP4-MTP1208}"
+      # --- 并行：2 卡 TP2 ---
+      - --tp
+      - "${NINFER_TP:-2}"
+      - --devices
+      - "${NINFER_DEVICES:-0,1}"
+      # --- 上下文 / KV（官方 tp2-mtp4-1m preset：1M 逻辑上下文 + RAM-KV）---
+      - --max-context
+      - "${NINFER_MAX_CONTEXT:-1048576}"
+      - --kv-capacity
+      - "${NINFER_KV_CAPACITY:-auto}"
+      - --kv-dtype
+      - "${NINFER_KV_DTYPE:-int8}"
+      # 官方 W8 MTP4 RAM preset chunk
+      - --prefill-chunk
+      - "${NINFER_PREFILL_CHUNK:-5632}"
+      # --- RAM-KV（KVMem）：280 Ki resident GPU 窗口 + 32 GB 主机归档 ---
+      - --ram-kv-window
+      - "${NINFER_RAM_KV_WINDOW:-286720}"
+      - --ram-kv-ratio
+      - "${NINFER_RAM_KV_RATIO:-1}"
+      - --ram-kv-budget-bytes
+      - "${NINFER_RAM_KV_BUDGET:-32000000000}"
+      # --- 并发：TP2 上并发=排队（README §2.11）---
+      # 在途上限 = --max-concurrency + --max-pending-requests = 1 + 16 = 17；
+      # 超出立刻 429 server_overloaded。
+      - --max-concurrency
+      - "${NINFER_MAX_CONCURRENCY:-1}"
+      - --max-pending-requests
+      - "${NINFER_MAX_PENDING_REQUESTS:-16}"
+      # 排队超时：默认 30 s 对长文档是地雷（70K 文档单请求就要 147 s）。
+      # 取值原则：pending_timeout_ms ≥ (并发数-1) × 单请求耗时；本部署取 10 min。
+      - --pending-timeout-ms
+      - "${NINFER_PENDING_TIMEOUT_MS:-600000}"
+      # --- 前缀缓存（官方 preset：覆盖完整 1M 逻辑上下文）---
+      - --prefix-cache-tokens
+      - "${NINFER_PREFIX_CACHE_TOKENS:-1048576}"
+      # --- 输出上限 ---
+      # 推理(thinking)与正文共用 max_tokens 预算；NVFP4 thinking 长 1.8×，
+      # 客户端 max_tokens 请给 ≥4096（8192 起能正常 finish=stop）。
+      - --default-max-tokens
+      - "${NINFER_DEFAULT_MAX_TOKENS:-32768}"
+      # --max-output-tokens 0 = 关闭服务端人造天花板
+      - --max-output-tokens
+      - "${NINFER_MAX_OUTPUT_TOKENS:-0}"
+      # --- 采样：贪心（同一份文档换问法仍能命中前缀缓存的必要条件）---
+      # 注意：--greedy 会强制覆盖客户端传的 temperature（translate.cpp:81）；
+      # 需要放开采样时删掉下面这行，客户端再按请求传 temperature。
+      - --greedy
+      - --temperature
+      - "${NINFER_TEMPERATURE:-0.0}"
+      # --- 投机解码（MTP；HCX-W16 下唯一合法值）---
+      - --spec
+      - "${NINFER_SPEC:-mtp}"
+      - --draft-tokens
+      - "${NINFER_DRAFT_TOKENS:-4}"
+      # --- Qwen4 HCX W16 专属 flags ---
+      - --qwen4-hcx-w16
+      - --qwen4-short-dense-attention
+      # --- FC32/1208 工件强制 flags（package.cpp:176-181 VoltaHcxW16DraftFc 门控）---
+      # 缺任意一个 → 启动即抛 "Qwen4 MTP4 FC32 requires W16 HC, draft dense
+      # attention and early verification"。--lm-head-draft 即 Optimized proposal
+      # head（options.cpp:292），early-verify 的必需条件之一。
+      # 禁止追加 --qwen4-mtp4-target-dense-attention（门控显式排除）。
+      - --qwen4-mtp4-draft-dense-attention
+      - --qwen4-mtp4-early-verify
+      # --- 数值实验（上游默认开启；会改变 logits/草稿接受率）---
+      - --lm-head-draft
+      # 注意：--volta-long-attention 已移除（Qwen4 拒绝，package.cpp:87）
+      - --volta-fast-decode
+      # --- CPU Vision（多模态：1208 工件自带视觉塔，33 个 BF16 张量 + merger）---
+      # ⚠ --vision-device 只能是 cpu：ninfer-serve --help 明确
+      #   "TP2 supports text and CPU Vision"（HCX-W16 + TP2 不支持 GPU 视觉）。
+      #   代价：视觉塔在 CPU 上跑 ≈0.2 s/视觉 patch（256²≈6 s，1024²≈192 s）。
+      # 视觉请求形态：base64 data URL 与远程 URL 都可用（远程会跟随 302）；
+      # 唯一坑是 reasoning_effort 会被 chat template 拒绝（400，非视觉问题）。
+      - --vision
+      - --vision-device
+      - "${NINFER_VISION_DEVICE:-cpu}"
+      - --vision-max-tokens
+      - "${NINFER_VISION_MAX_TOKENS:-4096}"
+      # 媒体预处理线程（解码/缩放），默认 0=auto（最多 16）；显式给 8 便于按需调。
+      # ⚠ 启动日志的 media-workers=0 是启动期静态统计、不反映这个值，别拿它判断视觉是否开启。
+      - --media-preprocess-threads
+      - "${NINFER_MEDIA_PREPROCESS_THREADS:-8}"
+      # --- 日志 / 协议 ---
+      - --request-log-jsonl
+      - /data/logs/requests.jsonl
+      - --log-stats-interval-ms
+      - "${NINFER_LOG_STATS_INTERVAL_MS:-1000}"
+      - --preserve-thinking
+      - --cors
+      - --api-key
+      - "${NINFER_API_KEY:-}"
+    healthcheck:
+      # 46 GB 工件冷加载 + KV 预热较慢，start_period 给足 300 s
+      test:
+        - CMD-SHELL
+        - |
+          if [ -n "$${NINFER_API_KEY}" ]; then
+            curl -fsS -H "Authorization: Bearer $${NINFER_API_KEY}" http://127.0.0.1:${NINFER_PORT:-8080}/v1/models >/dev/null
+          else
+            curl -fsS http://127.0.0.1:${NINFER_PORT:-8080}/v1/models >/dev/null
+          fi
+      interval: 15s
+      timeout: 5s
+      retries: 40
+      start_period: 300s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 2          # 显式 2 卡（与现网 ninfer-all-qwen4 一致）
+              capabilities: [gpu]

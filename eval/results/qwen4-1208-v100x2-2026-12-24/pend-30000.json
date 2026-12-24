@@ -1,0 +1,17 @@
+{
+ "base": "http://127.0.0.1:8080/v1",
+ "model": "Qwen4-35B-A3B-NVFP4-MTP1208",
+ "pending_timeout_ms": 30000,
+ "hold_chars": 1700000,
+ "settle_s": 8.0,
+ "queued_request": {
+  "http_status": 503,
+  "elapsed_s": 30.176,
+  "body_head": "{\"error\":{\"code\":\"request_queue_timeout\",\"message\":\"inference request expired while waiting for admission\",\"param\":null,\"type\":\"server_error\"}}"
+ },
+ "slot_holder": {
+  "http_status": 200,
+  "elapsed_s": 89.66
+ },
+ "probe_wall_s": 89.67
+}

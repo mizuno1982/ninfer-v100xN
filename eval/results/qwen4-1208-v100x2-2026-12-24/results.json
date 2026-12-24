@@ -94,10 +94,43 @@
     "switchover_s": 18,
     "long_document_check": {"tokens": 298799, "wall_s": 83.4, "ok": true}
   },
+  "concurrency_ceiling": {
+    "engine_gate": {
+      "max_concurrency": 2,
+      "contexts_rejected": [1048576, 524288, 262144],
+      "container_exit_code": 1,
+      "message": "Qwen4 requires SM70 TP1/2/4 PP1, concurrency above one only for TP4 text, and native QSA/RoPE with INT8 group-64 KV",
+      "ceiling_for_two_v100": 1,
+      "note": "the deployed production build runs --max-concurrency 4 on the same host, so this is a v0.4.2 Qwen4-route limit, not a hardware limit"
+    },
+    "single_stream_ctx_1m_vs_512k": {
+      "short_cold_prefill_tok_s": [2123, 2098],
+      "short_cold_decode_tok_s": [365.0, 356.6],
+      "medium_cold_prefill_tok_s": [4750, 4732],
+      "medium_cold_decode_tok_s": [246.2, 246.1],
+      "warm_decode_short_tok_s": [383.8, 382.7],
+      "warm_decode_medium_tok_s": [253.5, 253.2]
+    },
+    "ctx_512k_cost": {
+      "kv_pool_tokens": {"ctx_1m": 140864, "ctx_512k": 205824},
+      "document_298799_tokens": {"ok": true, "prefill_tok_s": 3346.8, "ttft_s": 89.6, "decode_tok_s": 227.9},
+      "document_880k_tokens": {"ok": false, "http_status": 400},
+      "worst_case_slot_occupancy_min": {"ctx_1m": 11, "ctx_512k": "3.5-5.5"}
+    },
+    "pending_queue": {
+      "pending_timeout_ms_600000": {"wait_s": 86.4, "http_status": 200},
+      "pending_timeout_ms_30000": {"wait_s": 30.2, "http_status": 503, "error_code": "request_queue_timeout"}
+    },
+    "overlap_two_short_requests": {
+      "first_ttft_ms": 28.5,
+      "second_ttft_ms": 733.9,
+      "max_running": 1
+    }
+  },
   "caveats": [
     "1M is capability, not throughput: real workloads here top out at 256K tokens",
     "RAM-KV needs ~19-23 GiB host RAM at 1M; production must be stopped first",
-    "--max-concurrency 1 lets one 1M request hold the only slot for ~11 minutes; gateway clients cancel at ~120 s",
+    "the Qwen4 route refuses more than one active request; the ways out are a shorter slot occupancy, a shorter pending timeout, or a separate port",
     "CPU vision costs ~0.2 s per visual patch; the production v3 artifact has no vision tower",
     "all matrix numbers are single-stream; aggregate claims come from the separate concurrency sweeps"
   ]

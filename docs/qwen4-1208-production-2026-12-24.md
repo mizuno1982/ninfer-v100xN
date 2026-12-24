@@ -29,6 +29,10 @@ short Q&A below 2K, greedy decoding.
    faster here, because the KV pool, not the slot count, is the bottleneck.
 6. **The 1208 stack is kept as a standby orchestration** on the same port 8080, blue/green against
    production, for occasional long-context and multimodal use.
+7. **Concurrency above one is impossible on this stack, and it is not a configuration problem.**
+   `--max-concurrency 2` is rejected by the engine itself at startup, at every context size. The
+   standby serves one request at a time and queues up to 16 more; the only queue lever is
+   `--pending-timeout-ms`.
 
 ## Why the two stacks are not interchangeable
 
@@ -171,9 +175,11 @@ Operational rules that the two real-machine validation rounds established:
 - TP2 plus W16 requires an MTP window of 3 or 4; `--draft-tokens 1` exits with code 1.
 - Clients must send the standby `model` id, and `max_tokens` of at least 4096 — NVFP4 thinking
   otherwise consumes the whole budget and the request ends as `finish=length`.
-- `--max-concurrency 1` is deliberate: a 1M request occupies the only slot for ≈11 minutes, and
-  gateway traffic arriving in that window is cancelled by the client after ≈120 s. Serving a
-  1M stack behind a shared gateway needs a separate port or `--max-concurrency 2`.
+- `--max-concurrency 1` is not a tuning choice but an engine gate (see the next section): Qwen4
+  admits more than one active request only in a TP4 text domain, which two V100 cards cannot form.
+  A 1M request therefore occupies the only slot for ≈11 minutes, and gateway traffic arriving in
+  that window is cancelled by the client after ≈120 s. Serving a 1M stack behind a shared gateway
+  needs a separate port, or an upstream queue that tolerates the wait.
 
 Final state at the end of the round: after the 1M measurements the standby was stopped with
 `down.sh` at 18:27 CST and production was restored and verified — HTTP 200 on `/v1/models`, a
@@ -182,6 +188,81 @@ force. The standby container was removed while `/data/docker-compose/ninfer-1208
 its `.env` were kept intact, so `up.sh` recreates it in 31–38 s. This is the intended steady
 state of a standby service: stopped by default, started when a long-context or multimodal job
 needs it.
+
+## The concurrency ceiling is one, and it is an engine gate
+
+Measured on 2026-12-24 20:07–21:05 on the standby itself: the question was whether
+`--max-concurrency 2` could be enabled with a smaller context, and whether a smaller context
+would cost single-stream throughput. The answer to the first is no, and it is not a tuning
+problem.
+
+Handing `--max-concurrency 2` to the v0.4.2 image makes the container load the model and then
+exit with code 1:
+
+```
+[2026-12-24 21:03:41.921] [error] ninfer-serve: Qwen4 requires SM70 TP1/2/4 PP1,
+    concurrency above one only for TP4 text, and native QSA/RoPE with INT8 group-64 KV
+```
+
+(`eval/results/qwen4-1208-v100x2-2026-12-24/engine-gate-max-concurrency-2.txt`). Qwen4 admits
+more than one active request **only in a TP4 text domain**. Two V100 cards cannot form one, so the
+ceiling of this stack is 1. The gate is a property of the v0.4.2 Qwen4 path and is **independent
+of the context size**:
+
+| run | `--max-concurrency` | `--max-context` | result |
+|---|---:|---:|---|
+| R1 | 2 | 1048576 | startup failure (exit code 1, same gate) |
+| R1b | 2 | 262144 | startup failure (exit code 1, same gate) |
+| R2 | 1 | 524288 | starts normally (ready in 18 s) |
+
+This is not a property of the 1208 artifact: the deployed v3 build serves the same workload with
+`--max-concurrency 4` (271.7 tok/s aggregate, section *Production configuration change*).
+
+Halving the context costs single-stream throughput nothing — same host, same instance, same
+prompts, greedy:
+
+| metric (C=1) | ctx 1M | ctx 512K | delta |
+|---|---:|---:|---:|
+| short, cold prefill | 2,123 tok/s | 2,098 tok/s | −1.2% |
+| short, cold decode | 365.0 tok/s | 356.6 tok/s | −2.3% |
+| medium, cold prefill | 4,750 tok/s | 4,732 tok/s | −0.4% |
+| medium, cold decode | 246.2 tok/s | 246.1 tok/s | −0.0% |
+| warm decode, short | 383.8 tok/s | 382.7 tok/s | −0.3% |
+| warm decode, medium | 253.5 tok/s | 253.2 tok/s | −0.1% |
+| two overlapping requests | `max_running=1`, `waiting=1`, second TTFT +0.76–0.88 s | same | still serial |
+
+The real cost of the smaller window is the document ceiling: at 512K the 298,799-token document
+still runs (prefill 3,346.8 tok/s, TTFT 89.6 s, decode 227.9 tok/s) while the 880K-token one is
+rejected with **HTTP 400**. The resident KV pool grows from 140,864 to 205,824 tokens, because
+`auto` gives a smaller `--max-context` more room for KV.
+
+With one slot, "concurrency" is only queueing, and the queue is governed by
+`--pending-timeout-ms`. Measured with a long request holding the slot and a short request
+submitted 8 s later, and re-measured with the published probe:
+
+| `--pending-timeout-ms` | queued short request |
+|---:|---|
+| 600000 | waits 86.4 s → **HTTP 200** (released as soon as the long request ends) |
+| 30000 | 30.2 s → **HTTP 503 `request_queue_timeout`**: "inference request expired while waiting for admission" |
+
+The gateway timeout of 120 s is shorter than the 600 s queue timeout, so a queued request is
+cancelled by the *client* while the server keeps queueing it. Set the pending timeout at or below
+the client timeout to get a fast, explicit failure instead.
+
+The raw records of this section are `engine-gate-max-concurrency-2.txt`,
+`conc-1208-c1-ctx1m.json`, `conc-1208-c1-ctx512k.json`, `conc-1208-c1-probe.json`,
+`ctx512k-xlong-mega.jsonl`, `pend-600000.json` and `pend-30000.json` in
+`eval/results/qwen4-1208-v100x2-2026-12-24/`. The published probe reproduced the overlap
+serialization directly: the first request was served at TTFT 28.5 ms, the second waited for it at
+TTFT 733.9 ms, and the scheduler never reported more than one running request.
+
+The standby therefore ships **two profiles**, switched with `use-profile.sh`
+([`deploy/standby-1208/`](../deploy/standby-1208/README.md)):
+
+| profile | context | concurrency | use it for |
+|---|---:|---:|---|
+| `group-c` (default) | 1048576 | 1 | documents beyond 512K tokens; measured best single-stream rates |
+| `agent-512k` | 524288 | 1 | occasional agent/问答 work: same single-stream throughput, worst slot occupancy ≈11 min → ≈3.5–5.5 min, at the price of rejecting >512K documents |
 
 ## Reproducing
 
@@ -203,6 +284,23 @@ python3 eval/qwen4_prefix_reuse_probe.py \
 
 # authoritative server-side fields (cache= / reuse= / prefill / decode)
 docker logs ninfer-1208-standby 2>&1 | grep -E '\[req 11[3-9]\]|\[req 12[0-7]\]'
+
+# single-stream baseline and the overlap probe (server-side prefill/decode attribution)
+python3 eval/qwen4_concurrency_probe.py \
+  --base-url http://127.0.0.1:8080/v1 \
+  --model Qwen4-35B-A3B-NVFP4-MTP1208 \
+  --log-jsonl /data/docker-compose/ninfer-1208-standby/data/logs/requests.jsonl \
+  --mode all --scenarios short,medium --repeat 2 \
+  --overlap-spec short:short-a,short:short-b \
+  --out eval/results/qwen4-1208-v100x2-2026-12-24/conc-1208-c1-probe.json
+
+# the queue semantics of a single-slot server (record the server's current
+# --pending-timeout-ms in --pending-timeout-ms; the probe does not change it)
+python3 eval/qwen4_pending_queue_probe.py \
+  --base-url http://127.0.0.1:8080/v1 \
+  --model Qwen4-35B-A3B-NVFP4-MTP1208 \
+  --pending-timeout-ms 600000 \
+  --out eval/results/qwen4-1208-v100x2-2026-12-24/pend-600000.json
 ```
 
 The needle corpus is deterministic: 5.6875 characters per token measured on this host, one
@@ -214,6 +312,8 @@ changes the token count and silently invalidates a comparison between runs.
 
 - Every matrix number is single-stream. Aggregate throughput claims come from the separate
   concurrency sweeps in the same results directory.
-- The 1M window was measured with `--max-concurrency 1`; a concurrent 1M workload was not tested.
+- The 1208 stack cannot serve more than one request at a time: the engine rejects
+  `--max-concurrency 2` at startup for the Qwen4 path on TP2, so the 1M window was necessarily
+  measured with `--max-concurrency 1` and no concurrent 1M workload exists.
 - The production artifact was not exercised with images, because it has no vision tower.
 - `mega` (≈880K tokens) was never run; 1M was the largest document measured.

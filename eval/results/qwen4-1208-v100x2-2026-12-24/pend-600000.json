@@ -1,0 +1,17 @@
+{
+ "base": "http://127.0.0.1:8080/v1",
+ "model": "Qwen4-35B-A3B-NVFP4-MTP1208",
+ "pending_timeout_ms": 600000,
+ "hold_chars": 1700000,
+ "settle_s": 8.0,
+ "queued_request": {
+  "http_status": 200,
+  "elapsed_s": 86.434,
+  "body_head": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"OK\",\"reasoning_content\":\"The user just says \\\"reply with OK\\\". Simple response.\",\"role\":\"assistant\"}}],\"created\":1798117097,\"id\":\"chatcmpl-1f2d38a3e7d34aac\",\"model\":\"Qwen4-35B-A3B-NVFP4-MTP1208\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":15,\"prompt_tokens\":25,\"prompt_tokens_details\":{\"cached_tokens\":0},\"total_tokens\":"
+ },
+ "slot_holder": {
+  "http_status": 200,
+  "elapsed_s": 89.674
+ },
+ "probe_wall_s": 94.443
+}

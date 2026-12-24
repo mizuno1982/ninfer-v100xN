@@ -1,0 +1,51 @@
+# engine gate reproduction: --max-concurrency 2 on the Qwen4/TP2 route
+# date: 2026-12-24T21:03:42+08:00
+# container: exited exit=1 oom=false
+# effective settings:
+# NINFER_TP=2
+# NINFER_DEVICES=0,1
+# NINFER_MAX_CONTEXT=1048576
+# NINFER_MAX_CONCURRENCY=2
+# rejection line(s):
+3:[2026-12-24 21:03:41.921] [error] ninfer-serve: Qwen4 requires SM70 TP1/2/4 PP1, concurrency above one only for TP4 text, and native QSA/RoPE with INT8 group-64 KV
+# log head (40 lines):
+/opt/ninfer/libexec/ninfer-serve: /opt/ninfer/lib/libcurl.so.4: no version information available (required by /opt/ninfer/libexec/ninfer-serve)
+[2026-12-24 21:03:41.519] [info] ninfer-serve: loading model...
+[2026-12-24 21:03:41.921] [error] ninfer-serve: Qwen4 requires SM70 TP1/2/4 PP1, concurrency above one only for TP4 text, and native QSA/RoPE with INT8 group-64 KV
+usage: /opt/ninfer/libexec/ninfer-serve <model.ninfer> [--host H] [--port N] [--api-key KEY] [--model-id ID] [--max-context N] [--kv-capacity N|auto] [--max-concurrency N] [--rope native|yarn] [--yarn-factor F] [--yarn-origin O] [--max-pending-requests N] [--pending-timeout-ms N] [--prefill-chunk N] [--prefill-decode-rounds N] [--log-stats-interval-ms N] [--device N] [--tp 1|2|4] [--devices N,...] [--storage-device N] [--max-request-mib N] [--media-cache-mib N] [--media-live-mib N] [--media-preprocess-threads N] [--request-log-jsonl FILE] [--response-store-max-records N] [--response-store-max-mib N] [--kv-dtype bf16|int8] [--spec mtp|dflash --draft-tokens N] [--mtp-adaptive] [--draft-selection fixed|acceptance|throughput|phase|phase-probe] [--draft-selection-interval N] [--ram-kv-window auto|N] [--ram-kv-ratio R] [--ram-kv-budget-bytes N] [--default-max-tokens N] [--max-output-tokens N] [--vision] [--vision-device gpu|gpu-tp4|cpu] [--vision-max-tokens N] [--no-cuda-graph] [--no-prefix-reuse] [--vision-api-base-url URL --vision-api-model ID [--vision-api-key KEY]] [--lm-head-draft] [--no-thinking] [--thinking-budget N] [--preserve-thinking] [--cors] [--temperature F] [--top-p F] [--top-k N] [--min-p F] [--presence-penalty F] [--frequency-penalty F] [--seed N] [--greedy]
+       serves OpenAI Responses/Chat Completions and Anthropic Messages endpoints
+       --prefill-decode-rounds N: experimental decode rounds between prefill steps (1..64, default 1); larger values delay the new request's first token
+       --volta-long-attention: experimental complete-history SM70 TP2/TP4 INT8 attention (1..8 requests); floating-point output may differ
+       --volta-fast-decode: experimental QUASAR TP1/TP2/TP4 Text NVFP4 FP32 epilogues and packed MTP W8, or Qwen4 NVFP4 FP16 activations/FP32 compute; output may differ. With --lm-head-draft, QUASAR TP1 uses the first 65536 artifact proposal rows.
+       --qwen4-short-dense-attention: experimental short dense attention on Qwen4 TP4 fixed DFlash2-7, TP4 MTP3/4 or text/CPU Vision TP2 W16 MTP3/4 with --volta-fast-decode. Outputs may differ.
+       --qwen4-mtp4-draft-dense-attention  Experimental Qwen4 TP2/TP4 MTP3/4 head-local draft attention. Requires short dense attention. Outputs may differ.
+       --qwen4-mtp4-target-dense-attention  Experimental Qwen4 TP4 MTP4 head-local target attention with FP32 partial sums. Requires short dense attention. Outputs may differ.
+       --qwen4-df2-row-prefill uses experimental TP4 DF2 or long MTP3/4 row-sharded prefill above 256 tokens with W16 decode. Outputs can change.
+       --qwen4-df2-long-context enables TP4/C1 fixed DF2 W16 decode after prefill with independent long-query plans. Outputs can change.
+--qwen4-hcx-w16 enables experimental W16 hyper-connections for Qwen4 TP2/TP4 MTP3/4 prompts through 2051 tokens; TP2 supports text and CPU Vision.
+       --qwen4-mtp4-long-context  Experimental Qwen4 TP2/TP4 long-context MTP3/4. Requires W16 and early verification. Outputs may differ.
+       --qwen4-mtp4-early-verify enables experimental early verification and proposal reranking for Qwen4 N8/K16 TP2/TP4 MTP3/4 with short dense attention and --lm-head-draft. Greedy prompts up to 2051 tokens are eligible.
+       --esp-vectors FILE [--esp-strength F]: experimental QUASAR v3 TP2/TP4 Text residual projection (default off, strength 0.25 with FILE; range (0,1]).
+       --mtp-adaptive: adapt each MTP request's draft length within --draft-tokens
+       --draft-selection: fixed keeps the selected backend; acceptance/throughput switch Qwen4 TP4 text between native MTP4 and DFlash2-7. Requires --spec dflash --draft-tokens 7. Indexed long-MTP C1 supports phase (MTP then DF2) and phase-probe (also sample DF2 during reasoning).
+       --draft-selection-interval: positive committed-token decision interval (default 512); ordinary MTP retains draft lengths 1..5
+       --ram-kv-window: approximate history retrieval for SM70 27B None/MTP (TP2 PP1 concurrency 1..8) or Qwen4 TP2 Text/CPU Vision None/MTP (one request)
+       Qwen4 TP2 W16 --ram-kv-window auto fits both GPUs with 160 MiB headroom unless --kv-capacity is set.
+       27B TP1/TP2 PP1 CPU Vision uses the complete resident window for media requests
+       --ram-kv-ratio: context tokens per GPU token (default 1.7); specify 1 with a cap for a fixed window
+       --pending-timeout-ms defaults to 600000 for concurrent RAM-KV, 30000 otherwise
+       RAM archive budget defaults to 32000000000 bytes (not process RSS); disabled without the window option
+       --default-max-tokens defaults to 65536 when omitted
+       --max-output-tokens N: reject requests above N output tokens; 0 disables this ceiling
+       --max-request-mib defaults to 384 and is enforced before JSON parsing
+       --media-cache-mib defaults to 1024; 0 disables retained media reuse
+       --media-live-mib defaults to 2048 and bounds all live BF16 patch payloads
+       --media-preprocess-threads defaults to 0 (auto, at most 16 workers)
+       --request-log-jsonl appends full-precision server/request records
+       --model-id overrides the artifact identity.model_id reported by the server
+       Responses state is process-local and bounded to 1024 records / 256 MiB by default
+       --log-stats-interval-ms defaults to 5000; 0 disables periodic throughput logs
+       --vision enables media; --vision-device gpu (default) or cpu selects the encoder
+       --vision-api-base-url and --vision-api-model use an external OpenAI-compatible image captioner
+       --qwen4-vision-max-item-tokens N bounds one image/video tower workspace (1..32768);
+       its default is 32768. Larger aggregate budgets retain separate prompt embeddings.

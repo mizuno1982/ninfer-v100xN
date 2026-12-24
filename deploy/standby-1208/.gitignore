@@ -1,0 +1,6 @@
+# Runtime state of the standby: request logs and the model output directory.
+data/
+
+# Local configuration and the backups that use-profile.sh writes.
+.env
+.env.bak-*
