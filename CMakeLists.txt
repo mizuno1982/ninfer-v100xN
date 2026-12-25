@@ -12,7 +12,10 @@ if(NOT CMAKE_CUDA_ARCHITECTURES MATCHES "^(70|86|89)$")
     "'${CMAKE_CUDA_ARCHITECTURES}'")
 endif()
 
-project(ninfer LANGUAGES C CXX CUDA)
+project(ninfer VERSION 0.4.2 LANGUAGES C CXX CUDA)
+
+# The served banner reports this version, so it has one source of truth.
+add_compile_definitions(NINFER_VERSION="${PROJECT_VERSION}")
 
 if(CMAKE_CUDA_ARCHITECTURES STREQUAL "70")
   if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13)

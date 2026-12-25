@@ -70,6 +70,15 @@ int main(int argc, char** argv) {
             return 1;
         }
 
+        const char* build_arch =
+#if defined(NINFER_VOLTA_BUILD)
+            "sm_70";
+#else
+            "sm_8x";
+#endif
+        ninfer::serve::write_console_log(ninfer::serve::ConsoleLogLevel::Info,
+            std::string("NInfer V100xN v") + NINFER_VERSION + " build " + __DATE__ +
+                std::string(" (CUDA ") + build_arch + ')');
         ninfer::serve::write_console_log(ninfer::serve::ConsoleLogLevel::Info, "loading model...");
         auto load_progress_options        = ninfer::product::stderr_load_progress_options();
         load_progress_options.line_prefix = [] {
