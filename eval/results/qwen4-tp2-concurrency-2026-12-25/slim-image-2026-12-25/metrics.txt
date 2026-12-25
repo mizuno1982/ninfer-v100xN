@@ -1,0 +1,99 @@
+# HELP llamacpp:prompt_tokens_total Prompt tokens evaluated by prefill; reused prefix tokens are excluded.
+# TYPE llamacpp:prompt_tokens_total counter
+llamacpp:prompt_tokens_total 0
+# HELP llamacpp:prompt_seconds_total Prefill execution time in seconds.
+# TYPE llamacpp:prompt_seconds_total counter
+llamacpp:prompt_seconds_total 0
+# HELP llamacpp:tokens_predicted_total Tokens committed by decode rounds.
+# TYPE llamacpp:tokens_predicted_total counter
+llamacpp:tokens_predicted_total 3
+# HELP llamacpp:tokens_predicted_seconds_total Decode execution time in seconds.
+# TYPE llamacpp:tokens_predicted_seconds_total counter
+llamacpp:tokens_predicted_seconds_total 0.030559656000000001
+# HELP llamacpp:n_decode_total Decode rounds executed.
+# TYPE llamacpp:n_decode_total counter
+llamacpp:n_decode_total 1
+# HELP llamacpp:n_busy_slots_per_decode Average number of requests per decode round.
+# TYPE llamacpp:n_busy_slots_per_decode gauge
+llamacpp:n_busy_slots_per_decode 1
+# HELP llamacpp:prompt_tokens_seconds Average prefill throughput in tokens/s.
+# TYPE llamacpp:prompt_tokens_seconds gauge
+llamacpp:prompt_tokens_seconds 0
+# HELP llamacpp:predicted_tokens_seconds Average generation throughput in tokens/s.
+# TYPE llamacpp:predicted_tokens_seconds gauge
+llamacpp:predicted_tokens_seconds 98.168644306729107
+# HELP llamacpp:requests_processing Requests holding an execution lane.
+# TYPE llamacpp:requests_processing gauge
+llamacpp:requests_processing 0
+# HELP llamacpp:requests_deferred Requests waiting for admission.
+# TYPE llamacpp:requests_deferred gauge
+llamacpp:requests_deferred 0
+# HELP ninfer:requests_total Requests completed with an outcome.
+# TYPE ninfer:requests_total counter
+ninfer:requests_total 0
+# HELP ninfer:requests_failed_total Accepted requests that ended in an error.
+# TYPE ninfer:requests_failed_total counter
+ninfer:requests_failed_total 0
+# HELP ninfer:requests_rejected_total Generation requests rejected during preparation, one per request_rejected log event (overload, invalid or oversized prompt or media).
+# TYPE ninfer:requests_rejected_total counter
+ninfer:requests_rejected_total 0
+# HELP ninfer:requests_admitted Requests the Engine holds right now: running, prefilling or waiting for admission.
+# TYPE ninfer:requests_admitted gauge
+ninfer:requests_admitted 0
+# HELP ninfer:prefix_cache_hit_tokens_total Prompt tokens of completed requests served from a cached prefix.
+# TYPE ninfer:prefix_cache_hit_tokens_total counter
+ninfer:prefix_cache_hit_tokens_total 0
+# HELP ninfer:draft_tokens_total Speculative draft tokens proposed.
+# TYPE ninfer:draft_tokens_total counter
+ninfer:draft_tokens_total 2
+# HELP ninfer:draft_accepted_tokens_total Speculative draft tokens accepted.
+# TYPE ninfer:draft_accepted_tokens_total counter
+ninfer:draft_accepted_tokens_total 2
+# HELP ninfer:uptime_seconds Seconds since the server became ready.
+# TYPE ninfer:uptime_seconds gauge
+ninfer:uptime_seconds 27.19475954
+# HELP ninfer:host_memory_total_bytes Memory budget of this process's cgroup, or the machine's memory when it is unlimited.
+# TYPE ninfer:host_memory_total_bytes gauge
+ninfer:host_memory_total_bytes 67363483648
+# HELP ninfer:host_memory_used_bytes Memory in use.
+# TYPE ninfer:host_memory_used_bytes gauge
+ninfer:host_memory_used_bytes 29314437120
+# HELP ninfer:cpu_utilization_percent Whole-machine CPU busy share since the previous reading, 0-100.
+# TYPE ninfer:cpu_utilization_percent gauge
+ninfer:cpu_utilization_percent 6.25
+# HELP ninfer:gpu_utilization_percent Share of the last sample period in which a kernel ran on the GPU, 0-100 (NVML).
+# TYPE ninfer:gpu_utilization_percent gauge
+ninfer:gpu_utilization_percent{device="0"} 0
+ninfer:gpu_utilization_percent{device="1"} 0
+# HELP ninfer:gpu_memory_utilization_percent Share of the last sample period in which device memory was read or written, 0-100 (NVML).
+# TYPE ninfer:gpu_memory_utilization_percent gauge
+ninfer:gpu_memory_utilization_percent{device="0"} 0
+ninfer:gpu_memory_utilization_percent{device="1"} 0
+# HELP ninfer:gpu_memory_used_bytes Device memory in use by all processes.
+# TYPE ninfer:gpu_memory_used_bytes gauge
+ninfer:gpu_memory_used_bytes{device="0"} 16543514624
+ninfer:gpu_memory_used_bytes{device="1"} 16530931712
+# HELP ninfer:gpu_memory_total_bytes Device memory the driver reports.
+# TYPE ninfer:gpu_memory_total_bytes gauge
+ninfer:gpu_memory_total_bytes{device="0"} 17179869184
+ninfer:gpu_memory_total_bytes{device="1"} 17179869184
+# HELP ninfer:gpu_temperature_celsius GPU die temperature.
+# TYPE ninfer:gpu_temperature_celsius gauge
+ninfer:gpu_temperature_celsius{device="0"} 28
+ninfer:gpu_temperature_celsius{device="1"} 28
+# HELP ninfer:gpu_power_watts Board power draw.
+# TYPE ninfer:gpu_power_watts gauge
+ninfer:gpu_power_watts{device="0"} 67.063000000000002
+ninfer:gpu_power_watts{device="1"} 65.978999999999999
+# HELP ninfer:gpu_power_limit_watts Enforced board power limit.
+# TYPE ninfer:gpu_power_limit_watts gauge
+ninfer:gpu_power_limit_watts{device="0"} 300
+ninfer:gpu_power_limit_watts{device="1"} 300
+# HELP ninfer:gpu_sm_clock_mhz SM clock.
+# TYPE ninfer:gpu_sm_clock_mhz gauge
+ninfer:gpu_sm_clock_mhz{device="0"} 1530
+ninfer:gpu_sm_clock_mhz{device="1"} 1530
+# HELP ninfer:gpu_memory_clock_mhz Memory clock.
+# TYPE ninfer:gpu_memory_clock_mhz gauge
+ninfer:gpu_memory_clock_mhz{device="0"} 877
+ninfer:gpu_memory_clock_mhz{device="1"} 877

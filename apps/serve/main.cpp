@@ -136,6 +136,15 @@ int main(int argc, char** argv) {
                   << ", auth: " << (options.api_key.empty() ? "disabled" : "bearer") << ')';
         ninfer::serve::write_console_log(ninfer::serve::ConsoleLogLevel::Info, listening.str());
 
+        // The monitor's and the API's addresses, so an operator finds both from the log alone.
+        // A wildcard bind is reached through the loopback address.
+        const std::string reachable_host =
+            (options.host.empty() || options.host == "0.0.0.0") ? std::string("127.0.0.1")
+                                                                : options.host;
+        const std::string base = "http://" + reachable_host + ':' + std::to_string(options.port);
+        ninfer::serve::write_console_log(ninfer::serve::ConsoleLogLevel::Info, "monitor " + base + "/monitor");
+        ninfer::serve::write_console_log(ninfer::serve::ConsoleLogLevel::Info, "api base " + base + "/v1");
+
         const bool ok = server.listen();
         g_server.store(nullptr);
         if (!ok) {

@@ -92,6 +92,55 @@ the distribution `libcurl4t64`, and the banner's version comes from
 The KV occupancy gauge stays empty: this build publishes the KV capacity at startup but no live
 occupancy.
 
+## 5. The slim runtime image
+
+The runtime stage no longer inherits the CUDA runtime base image. The build stage stays
+`nvidia/cuda:12.8.1-devel-ubuntu24.04` (it only contributes compiled artifacts); the runtime stage
+is `ubuntu:24.04` plus the one CUDA file the binaries link.
+
+| image | size |
+|---|---:|
+| runtime base `nvidia/cuda:12.8.1-runtime-ubuntu24.04` | 5.58 GB |
+| runtime base `ubuntu:24.04` | 0.09 GB |
+| the two engine binaries | 1.01 GB |
+| `ninfer-v100xn:0.4.2-slim` | **2.24 GB** |
+| `ninfer-v100xn:0.4.2-monitor` (same source, CUDA runtime base) | 7.70 GB |
+| `ninfer-v100:0.4.2` (released package, three binaries) | 3.59 GB |
+
+The dependency facts behind it, measured in the image:
+
+```
+$ readelf -d /usr/local/bin/ninfer-serve | grep NEEDED
+libavcodec.so.60  libavformat.so.60  libavutil.so.58  libblas.so.3  libc.so.6
+libcudart.so.12   libcuda.so.1        libcurl.so.4      libgcc_s.so.1  libm.so.6
+libstdc++.so.6    libswscale.so.7
+```
+
+`libcuda.so.1` is the driver's, mounted at run time; `libcudart.so.12` is the only CUDA file the
+image carries (728,800 bytes). The 2.6 GB of cublas, cusparse, cusolver, nccl and nvjitlink in the
+CUDA runtime base are never loaded. The binaries themselves are 96% CUDA device code
+(`.nv_fatbin` 199.6 MB, `__nv_relfatbin` 262.3 MB, host `.text` 11.9 MB) and carry no debug
+information, so stripping them saves nothing.
+
+Multimodal survives the slimming: the ffmpeg stack (`libavcodec60`, `libavformat60`,
+`libavutil58`, `libswscale7` and their dependencies), `libopenblas0-serial` and `libcurl4t64` stay.
+
+### The slim image on the hardware
+
+| check | result |
+|---|---|
+| `ldd` unresolved | only `libcuda.so.1`, which the driver supplies |
+| first log line | `NInfer V100xN v0.4.2 build Dec 25 2026 (CUDA sm_70)` |
+| startup log | `monitor http://127.0.0.1:8080/monitor` and `api base http://127.0.0.1:8080/v1` |
+| `GET /monitor` | HTTP 200, 62,647 bytes |
+| `GET /metrics` | 401 without a key, 39 series with one |
+| chat request | `finish=stop`, content `monitor ok` |
+| greedy equivalence | ALL_IDENTICAL (1169 and 1352 captured characters) |
+| **image request** (`--vision --vision-device cpu`) | `finish=stop`, 91 completion tokens, and the model's answer names all four quadrant colours of the generated test image correctly: "Top-left: red. Top-right: green. Bottom-left: blue. Bottom-right: yellow." |
+| server error lines | 0 |
+
+The raw records are in `slim-image-2026-12-25/`.
+
 ## Raw outputs in this directory
 
 | file | content |

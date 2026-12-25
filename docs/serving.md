@@ -389,6 +389,14 @@ and a host without NVML simply publishes no GPU series. The page shows its API-k
 Every response carries an `X-NInfer-Version` header, so a client can tell which build answered
 without a credential.
 
+The startup log names both addresses, so an operator finds the dashboard from the log alone:
+
+```
+[info] ninfer-serve: listening on http://0.0.0.0:8080 (model id: ..., auth: bearer)
+[info] ninfer-serve: monitor http://127.0.0.1:8080/monitor
+[info] ninfer-serve: api base http://127.0.0.1:8080/v1
+```
+
 The KV occupancy gauge stays empty: this build publishes the KV capacity at startup but no live
 occupancy, so the gauge has no figure to draw.
 
