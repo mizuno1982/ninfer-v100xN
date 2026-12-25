@@ -37,6 +37,33 @@ docker run --rm --name ninfer-tp4 --gpus '"device=0,1,2,3"' --ipc=host \
 256K 是输入与输出合计的容量；上下文剩余量仍会限制实际输出。
 两个数值实验均开启，可能改变 logits、草稿接受率和输出，未做当前组合的新 GPQA。
 
+## 从源码构建的运行时镜像
+
+仓库根目录的 `Dockerfile` 用 `nvidia/cuda:12.8.1-devel-ubuntu24.04` 作**构建阶段**（编译 CUDA
+所需，只贡献产物，不进最终镜像），**运行时阶段是 `ubuntu:24.04`**，只从工具链里复制一个文件：
+`libcudart.so.12`。
+
+```bash
+docker build -f Dockerfile --build-arg CUDA_ARCH=70 --build-arg BUILD_JOBS=6 \
+  -t ninfer-v100xn:0.4.2 .
+```
+
+| | 体积 |
+|---|---:|
+| 运行时基础镜像 `nvidia/cuda:12.8.1-runtime-ubuntu24.04`（旧） | 5.58 GB |
+| 运行时基础镜像 `ubuntu:24.04`（现） | 0.09 GB |
+| 引擎二进制（两个，各约 505 MB） | 1.01 GB |
+| 镜像合计 | **2.24 GB** |
+
+理由是实测的依赖事实：`readelf -d` 显示二进制只直接依赖 `libcudart.so.12` 和驱动提供的
+`libcuda.so.1`，而 CUDA runtime 基础镜像里 2.6 GB 的 cublas / cusparse / cusolver / nccl /
+nvjitlink 本引擎一个都不加载。二进制本身 96% 是 CUDA 设备代码（`.nv_fatbin` 199.6 MB +
+`__nv_relfatbin` 262.3 MB），没有调试信息，strip 也压不下去。
+
+多模态不受影响：ffmpeg 全家桶（`libavcodec60` / `libavformat60` / `libavutil58` /
+`libswscale7` 及其传递依赖）、`libopenblas0-serial` 与 `libcurl4t64` 都随运行时镜像安装，
+Vision 的 CPU 与 GPU 两条路径都需要它们。
+
 ## 无头服务（后台启动）
 
 已有模型时可直接通过 Compose 启动 API，无需 TUI 或终端：

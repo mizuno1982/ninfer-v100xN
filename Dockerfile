@@ -17,9 +17,19 @@ RUN cmake -S . -B /build -G Ninja \
         -DNINFER_BUILD_APPS=ON -DBUILD_TESTING=OFF -DNINFER_BUILD_BENCHMARKS=OFF \
     && cmake --build /build --parallel ${BUILD_JOBS} --target ninfer ninfer-serve
 
-FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04
+# The runtime image needs the CUDA runtime library the binaries link, and nothing else:
+# readelf names libcudart.so.12 as the only CUDA dependency, the driver's libcuda.so.1
+# arrives with the container, and libcudart itself needs only the C library. Copying that
+# one file out of the toolchain keeps the runtime stage free of the 5.6 GB CUDA base image,
+# whose cublas, cusparse, cusolver, nccl and nvjitlink payloads this engine never loads.
+RUN mkdir -p /out/cuda && cp -L /usr/local/cuda/lib64/libcudart.so.12 /out/cuda/
+
+FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
+# The media stack keeps the multimodal routes working: libavcodec/libavformat/libavutil
+# decode the frames and libswscale converts them, and their own dependencies come with
+# them.
 RUN apt-get update && apt-get install --yes --no-install-recommends \
         ca-certificates curl python3 python3-venv tini ncurses-term \
         libavcodec60 libavformat60 libavutil58 libcurl4t64 libswscale7 libopenblas0-serial \
@@ -27,9 +37,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
     && python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir huggingface-hub==1.0.1
 
-# Use the driver's libcuda supplied by the NVIDIA Container Toolkit.
-RUN rm -rf /usr/local/cuda-12.8/compat /usr/local/cuda/compat
-
+COPY --from=build /out/cuda/ /usr/local/cuda/lib64/
 COPY --from=build /build/apps/ninfer /usr/local/bin/ninfer
 COPY --from=build /build/apps/ninfer-serve /usr/local/bin/ninfer-serve
 WORKDIR /opt/ninfer
@@ -42,12 +50,15 @@ COPY docker/entrypoint.py ./docker/entrypoint.py
 COPY LICENSE NOTICE ./
 
 ENV PATH="/opt/venv/bin:${PATH}" \
+    LD_LIBRARY_PATH="/usr/local/cuda/lib64" \
     PYTHONUNBUFFERED=1 \
     LANG=C.UTF-8 \
     TERM=xterm-256color \
     NINFER_MODEL_DIR=/Models/ninfer-V100X2 \
     HF_HOME=/Models/ninfer-V100X2/.huggingface \
-    XDG_CONFIG_HOME=/data/config
+    XDG_CONFIG_HOME=/data/config \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
 VOLUME ["/Models/ninfer-V100X2", "/data"]
 EXPOSE 8080
