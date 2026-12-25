@@ -5,7 +5,8 @@
 平时偶尔切过去用；两套**互斥**（两块 V100 装不下两套权重）。
 
 - 目录：`/data/docker-compose/ninfer-1208-standby`
-- 镜像：`ninfer-v100:0.4.2`（本地已有，3.59 GB）
+- 镜像：`ninfer-v100xn:0.4.2-slim`（源码构建，2.24 GB；2026-12-25 从 `ninfer-v100:0.4.2` 切换而来，
+  带版本横幅、内置 web monitor、TP2 并发门禁已解除；RAM-KV 代码与 v0.4.2 发布点一致，1M 能力不变）
 - 端口：**8080**（**与现网同端口** —— 两套互斥，同一时刻只跑一个，客户端地址不用改）
 - 容器名：`ninfer-1208-standby`；compose project：`ninfer-1208-standby`
 - 工件：`/data/models/Ninfer/tuxjhtd/Qwen4-35B-A3B-NVFP4-NInfer/model-w8-fc32-mtp1208.ninfer`
@@ -105,8 +106,8 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
    ctx 调到 512K / 256K 同样被拒（退出码 1），与上下文大小无关。
    在途 1 + 排队 16 = 17 个请求，第 18 个立刻 429 `server_overloaded`。
    **要用并发，请留在现网**（现网 v3 的 Qwen4 支持 `--max-concurrency 4`）。
-   （2026-12-25：源码已解除该门禁，但 standby 现役镜像仍是 `ninfer-v100:0.4.2`；且解除后
-   C=2 不涨吞吐、上下文减半 ⇒ standby 仍保持 1。见 §三之三 的更新表。）
+   （2026-12-25：源码已解除该门禁，standby 也已切到解除后的 `ninfer-v100xn:0.4.2-slim`；
+   但解除后 C=2 不涨吞吐、上下文减半 ⇒ standby 仍保持 1。见 §三之三 的更新表。）
 4. **主机内存。** RAM-KV 归档预算 32 GB（`--ram-kv-budget-bytes 32000000000`），
    实际随用随涨；本机 62.7 GiB，停现网后够用。跑完 `down.sh` 会随容器一起释放。
 5. **`restart: "no"` 是刻意的。** standby 绝不自动拉起 —— 主机重启时必须让位给现网
@@ -172,7 +173,8 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 ### 2026-12-25 更新：门禁已解除（C=2 能跑，但不涨吞吐）
 
 `ninfer-v100xN` 源码已把这条门禁从「并发>1 必须 TP4」改为「**TP2/TP4 文本 + 纯 GPU KV** 可并发」；TP1、Vision、RAM-KV 仍是单请求。
-**本 standby 现役镜像 `ninfer-v100:0.4.2` 仍带旧门禁**，所以下面这张表对现役镜像结论不变。
+**本 standby 现役镜像 `ninfer-v100xn:0.4.2-slim` 已带解除后的门禁**（2026-12-25 切换）；
+   但 standby 配置是 C=1 + RAM-KV 1M，且解除后 C=2 不涨吞吐、上下文减半 ⇒ 结论不变，仍保持 1。
 
 | 问题 | 答案（2026-12-25 两张 V100 实测） |
 |---|---|

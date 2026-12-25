@@ -37,7 +37,7 @@ name: ninfer-1208-standby
 
 services:
   ninfer:
-    image: ${NINFER_IMAGE:-ninfer-v100:0.4.2}
+    image: ${NINFER_IMAGE:-ninfer-v100xn:0.4.2-slim}
     container_name: ninfer-1208-standby
     # 手工启停的备用件：永不自动启动（主机重启时让位给现网）
     restart: "no"
@@ -75,7 +75,7 @@ services:
         max-size: "50m"
         max-file: "3"
     entrypoint:
-      - /opt/ninfer/bin/ninfer-serve
+      - /usr/local/bin/ninfer-serve
     command:
       # --- 模型（容器内路径，必填）---
       - ${NINFER_MODEL:?NINFER_MODEL 必须设置为容器内 .ninfer 路径}
