@@ -1,0 +1,1 @@
+[2026-12-25 10:03:36.218] [info] ninfer-serve: KV capacity auto resolved=65536 tokens pages=1024/1024 runtime=3.79 GiB free-after-weights=4.16 GiB free-after-startup=371.00 MiB headroom=160.00 MiB slack=379.78 MiB graphs=0.00 MiB/0.00 MiB

@@ -637,6 +637,8 @@ standby 容器已移除，但**编排目录 `/data/docker-compose/ninfer-1208-st
 
 ⇒ **Qwen4 的并发 >1 只有 TP4 text 才允许**。本机 2× V100 凑不出 4 卡 ⇒ 这套栈的并发上限就是 1。
 
+> **2026-12-25 更新**：该门禁已在 ninfer-v100xN 源码中为 Qwen4 文本 TP2 路线解除（TP1、Vision、RAM-KV 仍为单请求）。但 Qwen4 的 packed verifier 是 8 lane 结构，两个 lane 走的是逐 lane 独立前向，**聚合吞吐不涨**，且每 lane 自带运行时状态 ⇒ 2×16G 上上下文被压到 65536。逐字等价比对通过（单流与 2 路并发输出完全一致）。详见 [TP2 并发轮次记录](qwen4-tp2-concurrency-2026-12-25.md)。本节 v0.4.2 镜像的实测结论仍然成立。
+
 三次试跑全部被同一句话挡下，**与上下文大小无关**：
 
 | 试跑 | max-concurrency | max-context | 结果 |

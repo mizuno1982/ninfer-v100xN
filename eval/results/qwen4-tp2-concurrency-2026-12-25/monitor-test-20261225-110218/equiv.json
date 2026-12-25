@@ -1,0 +1,97 @@
+{
+ "label": "",
+ "model": "Qwen4-35B-A3B-NVFP4-MTP1208-TP2C",
+ "base": "http://127.0.0.1:8080/v1",
+ "concurrency": 2,
+ "cases": [
+  {
+   "scenario": "short",
+   "solo_metrics": {
+    "wall_s": 1.45,
+    "ttft_ms": 757.9,
+    "prompt_tokens": 1456,
+    "completion_tokens": 256,
+    "finish_reason": "length",
+    "error": ""
+   },
+   "solo_chars": 1169,
+   "concurrent": [
+    {
+     "index": 0,
+     "identical": true,
+     "void_evidence": false,
+     "divergence_offset": -1,
+     "metrics": {
+      "wall_s": 2.051,
+      "ttft_ms": 695.2,
+      "prompt_tokens": 1456,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "error": ""
+     },
+     "chars": 1169
+    },
+    {
+     "index": 1,
+     "identical": true,
+     "void_evidence": false,
+     "divergence_offset": -1,
+     "metrics": {
+      "wall_s": 2.03,
+      "ttft_ms": 12.4,
+      "prompt_tokens": 1456,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "error": ""
+     },
+     "chars": 1169
+    }
+   ]
+  },
+  {
+   "scenario": "medium",
+   "solo_metrics": {
+    "wall_s": 5.453,
+    "ttft_ms": 4378.3,
+    "prompt_tokens": 11296,
+    "completion_tokens": 256,
+    "finish_reason": "length",
+    "error": ""
+   },
+   "solo_chars": 1352,
+   "concurrent": [
+    {
+     "index": 0,
+     "identical": true,
+     "void_evidence": false,
+     "divergence_offset": -1,
+     "metrics": {
+      "wall_s": 6.49,
+      "ttft_ms": 4411.7,
+      "prompt_tokens": 11296,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "error": ""
+     },
+     "chars": 1352
+    },
+    {
+     "index": 1,
+     "identical": true,
+     "void_evidence": false,
+     "divergence_offset": -1,
+     "metrics": {
+      "wall_s": 6.449,
+      "ttft_ms": 27.1,
+      "prompt_tokens": 11296,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "error": ""
+     },
+     "chars": 1352
+    }
+   ]
+  }
+ ],
+ "all_identical": true
+}

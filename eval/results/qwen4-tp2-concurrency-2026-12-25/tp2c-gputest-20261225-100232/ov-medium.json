@@ -1,0 +1,53 @@
+{
+ "label": "tp2c64k-ov-medium",
+ "mode": "overlap",
+ "model": "Qwen4-35B-A3B-NVFP4-MTP1208-TP2C",
+ "base": "http://127.0.0.1:8080/v1",
+ "server_log": "",
+ "phases": [
+  {
+   "requests": [
+    {
+     "tag": "c2m-a",
+     "scenario": "medium",
+     "start": 1798164232.6769183,
+     "end": 1798164239.2718678,
+     "wall_s": 6.595,
+     "ttft_ms": 139.8,
+     "prompt_tokens": 11296,
+     "completion_tokens": 256,
+     "decode_tps": 39.66,
+     "chunks": 88,
+     "finish_reason": "length",
+     "error": ""
+    },
+    {
+     "tag": "c2m-b",
+     "scenario": "medium",
+     "start": 1798164232.675555,
+     "end": 1798164239.3139975,
+     "wall_s": 6.638,
+     "ttft_ms": 4545.2,
+     "prompt_tokens": 11296,
+     "completion_tokens": 256,
+     "decode_tps": 122.3,
+     "chunks": 88,
+     "finish_reason": "length",
+     "error": ""
+    }
+   ],
+   "server": {
+    "throughput_events": 0,
+    "busy_events": 0,
+    "max_running": 0,
+    "max_decode_ready": 0,
+    "max_prefilling": 0,
+    "max_waiting": 0,
+    "agg_decode_tps_busy_avg": 0.0,
+    "agg_prefill_tps_busy_avg": 0.0,
+    "request_done": []
+   },
+   "phase": "overlap"
+  }
+ ]
+}

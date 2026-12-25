@@ -1,0 +1,81 @@
+{
+ "label": "tp2c64k-single",
+ "mode": "single",
+ "model": "Qwen4-35B-A3B-NVFP4-MTP1208-TP2C",
+ "base": "http://127.0.0.1:8080/v1",
+ "server_log": "",
+ "phases": [
+  {
+   "requests": [
+    {
+     "tag": "single-short-0",
+     "scenario": "short",
+     "start": 1798164221.440273,
+     "end": 1798164222.911649,
+     "wall_s": 1.471,
+     "ttft_ms": 758.3,
+     "prompt_tokens": 1456,
+     "completion_tokens": 256,
+     "decode_tps": 359.02,
+     "chunks": 77,
+     "finish_reason": "length",
+     "error": ""
+    },
+    {
+     "tag": "single-short-1",
+     "scenario": "short",
+     "start": 1798164222.9119804,
+     "end": 1798164223.5890002,
+     "wall_s": 0.677,
+     "ttft_ms": 11.7,
+     "prompt_tokens": 1456,
+     "completion_tokens": 256,
+     "decode_tps": 384.81,
+     "chunks": 77,
+     "finish_reason": "length",
+     "error": ""
+    },
+    {
+     "tag": "single-medium-0",
+     "scenario": "medium",
+     "start": 1798164223.589841,
+     "end": 1798164229.0384583,
+     "wall_s": 5.449,
+     "ttft_ms": 4369.5,
+     "prompt_tokens": 11296,
+     "completion_tokens": 256,
+     "decode_tps": 237.22,
+     "chunks": 88,
+     "finish_reason": "length",
+     "error": ""
+    },
+    {
+     "tag": "single-medium-1",
+     "scenario": "medium",
+     "start": 1798164229.0392509,
+     "end": 1798164230.114054,
+     "wall_s": 1.075,
+     "ttft_ms": 25.5,
+     "prompt_tokens": 11296,
+     "completion_tokens": 256,
+     "decode_tps": 243.96,
+     "chunks": 88,
+     "finish_reason": "length",
+     "error": ""
+    }
+   ],
+   "server": {
+    "throughput_events": 0,
+    "busy_events": 0,
+    "max_running": 0,
+    "max_decode_ready": 0,
+    "max_prefilling": 0,
+    "max_waiting": 0,
+    "agg_decode_tps_busy_avg": 0.0,
+    "agg_prefill_tps_busy_avg": 0.0,
+    "request_done": []
+   },
+   "phase": "single"
+  }
+ ]
+}

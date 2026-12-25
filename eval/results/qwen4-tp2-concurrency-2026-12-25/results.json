@@ -1,0 +1,91 @@
+{
+ "round": "qwen4-tp2-concurrency-2026-12-25",
+ "date": "2026-12-25",
+ "host": {
+  "gpus": "2x Tesla V100-SXM2-16GB (16384 MiB each), sm_70, CUDA 12.8",
+  "cpu_cores": 24,
+  "host_ram_bytes": 67363483648,
+  "docker": true
+ },
+ "build": {
+  "image": "ninfer-v100xn:0.4.2-monitor",
+  "source": "this repository, sm_70 source build",
+  "version": "0.4.2",
+  "version_source": "project(ninfer VERSION 0.4.2)"
+ },
+ "artifact": "model-w8-fc32-mtp1208.ninfer",
+ "engine_configuration": [
+  "--tp 2", "--devices 0,1", "--spec mtp", "--draft-tokens 4", "--qwen4-hcx-w16",
+  "--qwen4-short-dense-attention", "--qwen4-mtp4-draft-dense-attention",
+  "--qwen4-mtp4-early-verify", "--lm-head-draft", "--volta-fast-decode", "--greedy"
+ ],
+ "concurrency": {
+  "max_concurrency": 2,
+  "max_context": 65536,
+  "kv_capacity": "auto",
+  "prefix_cache_tokens": 65536,
+  "text_only": true,
+  "port": 8080,
+  "batch_route": "per-lane fallback (packed verifiers are eight-lane constructs)",
+  "decode_tok_per_s": {
+   "short": {"single_cold": 358.4, "single_warm": 383.9, "c2_per_request": [350.1, 384.7],
+             "c2_server_aggregate": 367.9, "server_running": 2, "avg_decode_batch": 2.0},
+   "medium": {"single_cold": 236.6, "single_warm": 243.2, "c2_per_request": [225.7, 252.0],
+              "c2_server_aggregate": 222.9, "server_running": 2, "avg_decode_batch": 2.0}
+  },
+  "makespan_seconds": {
+   "short": {"concurrent": 2.22, "sequential": 2.10},
+   "medium": {"concurrent": 6.55, "sequential": 6.52}
+  },
+  "greedy_equivalence": {
+   "verdict": "ALL_IDENTICAL",
+   "short": {"captured_characters": 1169, "solo_vs_c0": true, "solo_vs_c1": true},
+   "medium": {"captured_characters": 1352, "solo_vs_c0": true, "solo_vs_c1": true}
+  }
+ },
+ "memory_plans": {
+  "unit": "GiB per rank",
+  "card_capacity_gib": 15.42,
+  "weights_gib": 11.2583,
+  "workspace_gib": 0.2884,
+  "per_lane_state_gib": 1.3103,
+  "rows": [
+   {"max_concurrency": 1, "max_context": 16384, "state": 1.39, "kv": 0.09, "total": 13.02, "fits": true},
+   {"max_concurrency": 2, "max_context": 16384, "state": 2.70, "kv": 0.18, "total": 14.42, "fits": true},
+   {"max_concurrency": 3, "max_context": 16384, "state": 4.01, "kv": 0.27, "total": 15.82, "fits": false},
+   {"max_concurrency": 4, "max_context": 16384, "state": 5.32, "kv": 0.35, "total": 17.22, "fits": false},
+   {"max_concurrency": 8, "max_context": 16384, "state": 10.56, "kv": 0.71, "total": 22.82, "fits": false},
+   {"max_concurrency": 2, "max_context": 65536, "state": 2.79, "kv": 0.71, "total": 15.05, "fits": true},
+   {"max_concurrency": 2, "max_context": 98304, "state": 2.84, "kv": 1.06, "total": 15.45, "fits": false},
+   {"max_concurrency": 2, "max_context": 131072, "state": 2.88, "kv": 1.42, "total": 15.85, "fits": false},
+   {"max_concurrency": 2, "max_context": 262144, "state": 3.05, "kv": 2.84, "total": 17.44, "fits": false},
+   {"max_concurrency": 2, "max_context": 262144, "ram_kv_window": 131072, "state": 3.05, "kv": 1.42,
+    "total": 16.04, "fits": false, "rejected_by": "startup gate: RAM-KV stays single-request"}
+  ],
+  "startup_slack_bytes": 388599424
+ },
+ "first_log_line": {
+  "text": "NInfer V100xN v0.4.2 build Dec 25 2026 (CUDA sm_70)",
+  "previous_v042_first_line": "libcurl.so.4: no version information available (required by ninfer-serve)",
+  "cause": "the bundled libcurl.so.4 has an empty .gnu.version_d, so it exports no CURL_OPENSSL_4 versioned symbols",
+  "fix": "the distribution libcurl4t64 plus a version banner derived from the project version"
+ },
+ "monitor": {
+  "page": {"path": "/monitor", "http_code": 200, "bytes": 62647, "title": "Ninfer · Monitor",
+           "requires_api_key": false},
+  "version_header": "X-NInfer-Version: 0.4.2",
+  "metrics": {"path": "/metrics", "http_code_without_key": 401, "bytes": 5396, "series": 39,
+              "gpu_devices_reported": 2, "host_series": true},
+  "feeds": {"paths": ["/monitor/requests", "/monitor/log"], "rows_after_one_request": 5,
+            "seeded_from_jsonl_tail": true},
+  "chat_request": {"finish_reason": "stop", "content": "monitor ok"},
+  "server_error_lines": 0,
+  "kv_gauge": "empty: this build publishes no live KV occupancy"
+ },
+ "production_impact": {
+  "production_container": "ninfer-all-Qwen4",
+  "gpu_windows": 3,
+  "restored_after_each": true,
+  "standby_touched": false
+ }
+}

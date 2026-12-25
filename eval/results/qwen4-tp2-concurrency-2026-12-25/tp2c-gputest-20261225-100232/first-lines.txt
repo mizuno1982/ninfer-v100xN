@@ -1,0 +1,4 @@
+[2026-12-25 10:03:06.056] [info] ninfer-serve: NInfer V100xN v0.4.2 build Dec 25 2026 (CUDA sm_70)
+[2026-12-25 10:03:06.056] [info] ninfer-serve: loading model...
+[2026-12-25 10:03:27.002] [info] ninfer-serve: load        weights                      0.00%           0 B /      22.52 GiB     0.000 s
+[2026-12-25 10:03:35.028] [info] ninfer-serve: load        weights                    100.00%     22.52 GiB /      22.52 GiB     8.026 s

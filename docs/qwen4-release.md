@@ -501,6 +501,26 @@ in both runs. These
 short-input measurements do not establish long-context throughput or
 code correctness.
 
+## TP2 text concurrency (2026-12-25)
+
+The Qwen4 package no longer rejects `--max-concurrency 2` on TP2 text. The
+startup gate in `src/targets/qwen4_35b_a3b/package.cpp` required TP4 for every
+concurrency above one; it now admits TP2 and TP4 text with complete GPU KV,
+while TP1, Vision and RAM-KV stay single-request.
+
+The route is correct but it is not a batched one. The packed verifiers in this
+package are eight-lane constructs, so two lanes run two independent forwards
+per scheduler round. On two V100-SXM2 16 GB cards the measured pair makespan
+matched running the two requests back to back (short 2.22 s against 2.10 s,
+medium 6.55 s against 6.52 s), the server aggregate with two active lanes
+stayed at one lane's rate (367.9 tok/s against 358.4–383.9 tok/s single), and
+greedy completions were byte-identical to the single-lane route (1169 and 1352
+captured characters). Each lane prices its own runtime state, so C=2 plans
+15.10 GiB per rank at a 65536-token context against a 15.42 GiB card.
+
+The [TP2 concurrency round record](qwen4-tp2-concurrency-2026-12-25.md) holds
+the gate change, the memory plans and the measurements.
+
 ## MTP provenance and rejected candidates
 
 The current native `tp4-mtp4-frozen` build measured **607.75 / 546.20 tok/s**

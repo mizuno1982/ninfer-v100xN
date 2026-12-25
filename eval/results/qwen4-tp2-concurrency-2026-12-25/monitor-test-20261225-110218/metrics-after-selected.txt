@@ -1,0 +1,8 @@
+llamacpp:prompt_tokens_total 27
+llamacpp:tokens_predicted_total 23
+ninfer:requests_total 1
+ninfer:prefix_cache_hit_tokens_total 0
+ninfer:draft_tokens_total 26
+ninfer:host_memory_total_bytes 67363483648
+ninfer:gpu_utilization_percent{device="0"} 0
+ninfer:gpu_utilization_percent{device="1"} 0

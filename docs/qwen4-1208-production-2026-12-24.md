@@ -218,6 +218,14 @@ of the context size**:
 This is not a property of the 1208 artifact: the deployed v3 build serves the same workload with
 `--max-concurrency 4` (271.7 tok/s aggregate, section *Production configuration change*).
 
+The gate was removed for the Qwen4 text TP2 route in the ninfer-v100xN source
+after this round. The [2026-12-25 TP2 concurrency round](qwen4-tp2-concurrency-2026-12-25.md)
+measures the unlocked route: two requests are served at once with byte-identical
+greedy output, but the Qwen4 packed verifiers are eight-lane constructs, so a
+two-lane round runs two independent forwards and the aggregate decode rate
+stays at one lane's rate. The v0.4.2 image measured in this round still
+carries the gate.
+
 Halving the context costs single-stream throughput nothing — same host, same instance, same
 prompts, greedy:
 

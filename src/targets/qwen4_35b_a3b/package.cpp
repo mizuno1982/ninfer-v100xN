@@ -118,10 +118,13 @@ StartupPlan plan_startup(const EngineOptions& options,int ranks,int sm,artifact:
         throw std::invalid_argument("Qwen4 adaptive proposer selection requires DFlash2-7 and a positive interval");
     if(identity.model_id!=Package::model_id || (identity.weights_id!="nvfp4" && !packed))
         throw std::invalid_argument("unregistered Qwen4 NVFP4 storage profile");
-    if(sm!=70 || options.pp!=1 || !options.max_concurrency || options.max_concurrency>kMaximumConcurrency || (options.max_concurrency>1 && (ranks!=4 || options.enable_vision)) || options.storage_device>=0 ||
+    // Concurrency above one is admitted for TP2/TP4 text. It stays out of the
+    // RAM-KV and Vision routes: the packed RAM archive is priced for one lane
+    // and the Vision tower reserves one lane's media state per request.
+    if(sm!=70 || options.pp!=1 || !options.max_concurrency || options.max_concurrency>kMaximumConcurrency || (options.max_concurrency>1 && ((ranks!=2 && ranks!=4) || options.enable_vision || options.ram_kv.gpu_tokens!=0)) || options.storage_device>=0 ||
         options.esp_projection || options.volta_long_attention ||
         options.rope_mode!=RopeMode::Native || options.kv_cache!=KvCacheStorage::Int8Group64)
-        throw std::invalid_argument("Qwen4 requires SM70 TP1/2/4 PP1, concurrency above one only for TP4 text, and native QSA/RoPE with INT8 group-64 KV");
+        throw std::invalid_argument("Qwen4 requires SM70 TP1/2/4 PP1, concurrency above one only for TP2/TP4 text with complete GPU KV, and native QSA/RoPE with INT8 group-64 KV");
     const bool ram=options.ram_kv.gpu_tokens!=0;
     if(dflash && (ranks!=4 || ram ||
         options.speculative.draft_tokens!=7 || options.speculative.adaptive_mtp || options.prefill_chunk<8))
