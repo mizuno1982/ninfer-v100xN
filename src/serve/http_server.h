@@ -1,8 +1,10 @@
 #pragma once
 
 #include "serve/generation_service.h"
+#include "serve/monitor_feed.h"
 #include "serve/response_store.h"
 #include "serve/request_log.h"
+#include "serve/serve_metrics.h"
 #include "serve/serve_options.h"
 
 #include <httplib.h>
@@ -55,6 +57,11 @@ private:
     void handle_response_compact(const httplib::Request& req, httplib::Response& res);
     void handle_models(const httplib::Request& req, httplib::Response& res) const;
     void handle_model(const httplib::Request& req, httplib::Response& res) const;
+    // The built-in monitor: the Prometheus metrics the page reads, and the two feeds behind its
+    // Recent requests table and Model log.
+    void handle_metrics(const httplib::Request& req, httplib::Response& res);
+    void handle_monitor_requests(const httplib::Request& req, httplib::Response& res);
+    void handle_monitor_log(const httplib::Request& req, httplib::Response& res);
 
     // The process-wide console logger serializes lines from request and reporter threads.
     void log_line(const std::string& line);
@@ -72,6 +79,12 @@ private:
     std::string public_model_id_;
     ResponseStore response_store_;
     JsonlRequestLog request_jsonl_;
+    // The monitor's live view: the Prometheus metrics and the in-memory request feed. Both are
+    // fed at the same chokepoints that write the request log, so the page and the log never
+    // disagree.
+    ServeMetrics metrics_;
+    MonitorFeed monitor_feed_;
+    std::chrono::steady_clock::time_point ready_time_{std::chrono::steady_clock::now()};
     httplib::Server server_;
     std::atomic<std::uint64_t> request_seq_{0};
     std::mutex stats_mutex_;

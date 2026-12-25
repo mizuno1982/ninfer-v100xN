@@ -192,11 +192,18 @@ identity automatically:
 Qwen4-35B-A3B uses the separate `qwen4-35b-a3b/nvfp4` identity. On SM70 it supports
 TP1, TP2 or TP4, native RoPE/QSA, INT8 KV and None or native MTP1–5.
 Experimental TP4 text accepts `--max-concurrency 1..8`, including greedy
-DFlash2-7 and adaptive MTP4/DF2. TP1, TP2 and Vision remain single-request.
+DFlash2-7 and adaptive MTP4/DF2. TP2 text accepts `--max-concurrency 1..8`
+with complete GPU KV; TP1, Vision and RAM-KV remain single-request.
 Each TP4 lane reserves the configured KV capacity independently. Start with
 `--max-concurrency 8 --kv-capacity 4096 --max-context 4096 --prefill-chunk 1024`
 for the short-text test. One scheduler round combines compatible TP4 DF2 rows through the expert and GDN paths, while attention and state updates remain lane-private.
 DFlash and hybrid requests do not reuse prefixes.
+The TP2 multi-lane route is per-lane rather than packed: the packed verifiers
+are eight-lane constructs, so a two-lane round runs two independent forwards
+and the aggregate decode rate stays at one lane's rate. Each lane still
+reserves its own runtime state, so a wider concurrency needs a smaller
+`--max-context` on a fixed card. See
+[Qwen4 TP2 text concurrency](qwen4-tp2-concurrency-2026-12-25.md).
 `--kv-capacity auto` sizes the complete GPU KV pool after accounting for weights, runtime
 buffers and headroom. `--vision --vision-device gpu` enables native image and video encoding.
 Prefix reuse restores checkpoints along the most recent text or multimodal lineage.
@@ -341,6 +348,10 @@ INT8 KV). `--kv-dtype int8` is mandatory at that window.
 | `GET /v1/responses/{id}/input_items` | list that Response's normalized input Items |
 | `POST /v1/messages` | Anthropic-style message generation |
 | `POST /v1/messages/count_tokens` | checkpoint-native expanded input-token count |
+| `GET /monitor` | the built-in web monitor page |
+| `GET /monitor/requests` | the monitor's Recent requests table, as JSON |
+| `GET /monitor/log` | the monitor's Model log, as JSON |
+| `GET /metrics` | Prometheus text metrics, the monitor page's data source |
 
 The HTTP server enables `TCP_NODELAY` so small SSE frames following the headers are sent
 without Nagle/delayed-ACK stalls on persistent connections. SSE responses also set
@@ -348,6 +359,38 @@ without Nagle/delayed-ACK stalls on persistent connections. SSE responses also s
 proxy buffering and remote network latency can still delay visible output. The local
 [fully cached HTTP TTFT measurement](performance.md#http-fully-cached-first-token-latency-2026-10-19)
 times the first nonempty text delta, not the initial role or lifecycle event.
+
+## Built-in web monitor
+
+`GET /monitor` serves one self-contained page: inline CSS and JavaScript, no external assets. It
+shows the live decode and prefill rate, the MTP acceptance share, the prefix-cache hit share, the
+request counters, the GPU and host readings, the recent requests table, the model log and a small
+chat box.
+
+The page needs no API key: it is a static document with no data of its own, and a key-protected
+server would otherwise answer the dashboard with a 401 before the page could ask for a key. Its
+data sources do need the key:
+
+| Method and path | Content |
+|---|---|
+| `GET /metrics` | Prometheus text. The `llamacpp:` series keep llama.cpp's `--metrics` names and meanings — computed prefill tokens (prefix-cache hits excluded) against prefill execution time, committed decode tokens against decode execution time — so a dashboard built against llama.cpp reads this server unchanged. The `ninfer:` series report what llama.cpp has no name for. |
+| `GET /monitor/requests?limit=N` | the Recent requests table: `{"columns": [...], "rows": [...], "kept": N, "totals": "..."}`, newest first, at most 200 rows. |
+| `GET /monitor/log?limit=N` | the Model log: `{"lines": [{"seq": N, "text": "..."}], "source": "..."}`, oldest first, at most 1000 lines. |
+
+Both feeds are fed at the same chokepoints that write the structured request log — request done,
+request error, request rejected — so the page and the log never disagree. At startup the feed
+seeds itself from the tail of the request-log JSONL file, so a restart shows the recent history
+instead of an empty table.
+
+The GPU series come from NVML, opened at run time with `dlopen`: the build needs no NVML headers
+and a host without NVML simply publishes no GPU series. The page shows its API-key gate when
+`/metrics` answers 401 or 403.
+
+Every response carries an `X-NInfer-Version` header, so a client can tell which build answered
+without a credential.
+
+The KV occupancy gauge stays empty: this build publishes the KV capacity at startup but no live
+occupancy, so the gauge has no figure to draw.
 
 ## OpenAI Chat Completions
 

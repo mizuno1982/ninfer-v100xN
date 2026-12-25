@@ -27,6 +27,9 @@ add_library(ninfer_core STATIC
   core/layout.cpp
   core/tensor.cpp
   core/decode_graph.cpp
+  core/nvml_library.cpp
+  core/gpu_telemetry.cpp
+  core/host_telemetry.cpp
   runtime/engine/admission_policy.cpp
   runtime/engine/kv_capacity.cpp
   runtime/engine/public_types.cpp
@@ -505,6 +508,8 @@ if(NINFER_BUILD_SERVE)
     serve/generation_service.cpp
     serve/external_vision.cpp
     serve/request_log.cpp
+    serve/serve_metrics.cpp
+    serve/monitor_feed.cpp
     serve/live_http.cpp
     serve/http_server.cpp
     serve/responses_http.cpp

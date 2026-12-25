@@ -101,6 +101,10 @@ std::string format_request_done(const RequestLogContext& context, const Generati
 std::string format_request_error(const RequestLogContext& context, const std::string& message);
 std::string format_throughput(const ThroughputReport& report);
 
+// The public name of a finish reason, as the logs, the JSONL records and the monitor page
+// render it.
+const char* finish_reason_name(ninfer::FinishReason reason);
+
 // Pure JSON formatters are public to repository tests. Each return value is one complete JSON
 // object without a trailing newline.
 std::string format_server_start_json(const std::string& server_instance_id,

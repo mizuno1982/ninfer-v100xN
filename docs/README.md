@@ -22,6 +22,7 @@ comparison, CUDA 12.8 build and API launch. Other hardware and experiments have 
 | [Other V100 measurements](performance-v100.md) | official NVFP4, Q4_K_M, transport and prefix-cache controls |
 | [RAM-KV / PP2 experiments](experiments.md) | approximate retrieval and layer-pipeline measurements |
 | [Qwen4 1208 on 2x V100](qwen4-1208-production-2026-12-24.md) | 1M-context validation, the RAM-KV preset, the production 384K/4-slot decision, the one-slot concurrency ceiling and the standby 1208 orchestration |
+| [Qwen4 TP2 text concurrency](qwen4-tp2-concurrency-2026-12-25.md) | the removed TP2 concurrency gate, the per-lane (not packed) two-lane route, its memory cost, the measured aggregate rate and the greedy output equivalence |
 | [Alternative models / Vision](alternatives.md) | Q4_K_M conversion and opt-in official-NVFP4 Vision |
 | [V100 implementation](v100-implementation.md) | kernel, transport and verification details |
 | [V100 decode research / 项目调研](v100-decode-survey.md) | public V100 projects, kernel sources, and prioritized candidates for further decode optimization |
@@ -91,5 +92,15 @@ The experimental Qwen4 trial supports text, native GPU image/video, function too
 The [Qwen4 v0.4.2 release report](qwen4-release.md) collects the TP2 and TP4 MTP 1208 results, the five-mode 2K/85K matrix, adaptive full completions and concurrency limits.
 
 The [2026-12-24 1208 production round](qwen4-1208-production-2026-12-24.md) measures the same 1208 artifact on two V100s against the deployed v3 artifact: a 1,048,576-token window with 6/6 deep-needle recall, the RAM-KV reuse boundary and its ≈30 µs/token restore cost, the production `--max-context 393216 --max-concurrency 4` decision, and the standby 1208 orchestration. Its [中文长文记录](qwen4-1208-production-2026-12-24.zh-CN.md) keeps the original round log; the raw outputs are in [`eval/results/qwen4-1208-v100x2-2026-12-24/`](../eval/results/qwen4-1208-v100x2-2026-12-24/results.md).
+
+The [2026-12-25 TP2 concurrency round](qwen4-tp2-concurrency-2026-12-25.md) removes the Qwen4
+package's TP2 concurrency gate and measures what the unlocked route is worth: two requests are
+served at once with byte-identical greedy output, but the package's packed verifiers are
+eight-lane constructs, so a two-lane round runs two independent forwards and the aggregate decode
+rate stays at one lane's rate. It also records the version banner that replaces the libcurl
+warning on the log's first line. The raw outputs are in
+[`eval/results/qwen4-tp2-concurrency-2026-12-25/`](../eval/results/qwen4-tp2-concurrency-2026-12-25/results.md).
+The [built-in web monitor](serving.md#built-in-web-monitor) serves `/monitor` with its
+`/metrics`, `/monitor/requests` and `/monitor/log` feeds.
 
 The same round shows that the Qwen4 route of v0.4.2 refuses more than one active request on two cards (an engine gate, not a tuning choice), that halving the window to 524,288 tokens costs no measurable single-stream throughput, and that the pending queue either answers after the occupied slot frees (600 s timeout) or fails with `request_queue_timeout` (30 s timeout). The reusable standby orchestration — compose file, start/stop/status scripts, the 1M and 512K profiles and the profile switcher — is published under [`deploy/standby-1208/`](../deploy/standby-1208/README.md).

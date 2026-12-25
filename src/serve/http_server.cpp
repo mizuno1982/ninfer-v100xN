@@ -1,7 +1,10 @@
 #include "serve/http_server.h"
 
+#include "core/gpu_telemetry.h"
+#include "core/host_telemetry.h"
 #include "serve/anthropic_schema.h"
 #include "serve/console_log.h"
+#include "serve/monitor_page.h"
 #include "serve/openai_schema.h"
 #include "serve/request_log.h"
 #include "serve/translate.h"
@@ -143,6 +146,9 @@ HttpServer::HttpServer(ServeOptions options)
     // frame behind a delayed ACK on a reused connection, adding about 40 ms to TTFT.
     server_.set_tcp_nodelay(true);
     server_.set_payload_max_length(options_.max_request_bytes);
+    // The monitor's feed starts from the tail of the existing request log, so a restart shows the
+    // recent history immediately instead of an empty table.
+    monitor_feed_.seed_from_jsonl_tail(options_.request_log_jsonl);
     register_routes();
 }
 
@@ -158,17 +164,62 @@ void HttpServer::log_request_start(const RequestLogContext& context) {
 void HttpServer::log_request_rejected(const RequestRejectionLogContext& context) {
     log_line(format_request_rejected(context));
     request_jsonl_.write_request_rejected(context);
+    // The monitor's feed and counters are fed at the same chokepoint that writes the log, so the
+    // page and the log never disagree.
+    monitor_feed_.record_rejected(context);
+    metrics_.record_rejection();
 }
 
 void HttpServer::log_request_done(const RequestLogContext& context,
                                   const GenerationOutcome& outcome) {
     log_line(format_request_done(context, outcome));
     request_jsonl_.write_request_done(context, outcome);
+    monitor_feed_.record_done(context, outcome);
+    metrics_.record_done(outcome);
 }
 
 void HttpServer::log_request_error(const RequestLogContext& context, const std::string& message) {
     log_line(format_request_error(context, message));
     request_jsonl_.write_request_error(context, message);
+    monitor_feed_.record_error(context, message);
+    metrics_.record_failure();
+}
+
+void HttpServer::handle_metrics(const httplib::Request&, httplib::Response& res) {
+    const ninfer::RuntimeStats stats =
+        service_ ? service_->runtime_stats() : ninfer::RuntimeStats{};
+    const double uptime =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - ready_time_).count();
+    const auto gpus = ninfer::read_gpu_telemetry();
+    const ninfer::HostReading host = ninfer::read_host_telemetry();
+    res.set_content(metrics_.render(stats, uptime, gpus, host),
+                    "text/plain; version=0.0.4; charset=utf-8");
+}
+
+void HttpServer::handle_monitor_requests(const httplib::Request& req, httplib::Response& res) {
+    int limit = 20;
+    const std::string requested = req.get_param_value("limit");
+    if (!requested.empty()) {
+        try {
+            limit = std::stoi(requested);
+        } catch (...) {
+            limit = 20;
+        }
+    }
+    res.set_content(monitor_feed_.requests_json(limit), "application/json");
+}
+
+void HttpServer::handle_monitor_log(const httplib::Request& req, httplib::Response& res) {
+    int limit = 200;
+    const std::string requested = req.get_param_value("limit");
+    if (!requested.empty()) {
+        try {
+            limit = std::stoi(requested);
+        } catch (...) {
+            limit = 200;
+        }
+    }
+    res.set_content(monitor_feed_.log_json(limit), "application/json");
 }
 
 void HttpServer::log_throughput(const ThroughputReport& report) {
@@ -234,7 +285,16 @@ void HttpServer::register_routes() {
     }
 
     server_.set_pre_routing_handler([this](const httplib::Request& req, httplib::Response& res) {
-        if (options_.api_key.empty() || req.path == "/health" || req.method == "OPTIONS") {
+        // Every response, the authentication failures included, carries the build version, so a
+        // caller can tell which build answered without a credential.
+        res.set_header("X-NInfer-Version", NINFER_VERSION);
+        // The monitor page is a static document with no data of its own: every figure it shows is
+        // fetched client-side from GET /metrics, which stays gated. Serving the page needs no
+        // key -- otherwise a key-protected server would 401 the dashboard before it could ask
+        // for one.
+        const bool monitor_page = req.path == "/monitor" || req.path == "/monitor/";
+        if (options_.api_key.empty() || req.path == "/health" || req.method == "OPTIONS" ||
+            monitor_page) {
             return httplib::Server::HandlerResponse::Unhandled;
         }
         // Accept both the OpenAI-style bearer token and the Anthropic-style
@@ -277,6 +337,25 @@ void HttpServer::register_routes() {
 
     server_.Get("/health", [](const httplib::Request&, httplib::Response& res) {
         res.set_content(nlohmann::json{{"status", "ok"}}.dump(), "application/json");
+    });
+    // The built-in monitor: a static page whose figures come from GET /metrics and the two feeds
+    // below. The page is served without a key; its data sources stay behind the key check.
+    const auto serve_monitor_page = [](const httplib::Request&, httplib::Response& res) {
+        res.set_header("Cache-Control", "no-cache");
+        res.set_content(std::string(kMonitorPageHtml), "text/html; charset=utf-8");
+    };
+    server_.Get("/monitor", serve_monitor_page);
+    server_.Get("/monitor/", serve_monitor_page);
+    server_.Get("/monitor/requests",
+                [this](const httplib::Request& req, httplib::Response& res) {
+                    handle_monitor_requests(req, res);
+                });
+    server_.Get("/monitor/log",
+                [this](const httplib::Request& req, httplib::Response& res) {
+                    handle_monitor_log(req, res);
+                });
+    server_.Get("/metrics", [this](const httplib::Request& req, httplib::Response& res) {
+        handle_metrics(req, res);
     });
     // Only the owning launcher receives this per-process capability. Ordinary
     // inference clients cannot change the defaults for other requests.
