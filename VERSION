@@ -1,0 +1,5 @@
+# ninfer-v100xN release record -- bump via scripts/bump-version.sh after every change.
+# The build stamp shown by the product is "<last_change date>-<changes>".
+version=v0.4.2
+changes=1
+last_change=2026-12-28T19:10:16+08:00

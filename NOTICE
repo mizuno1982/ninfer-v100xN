@@ -173,3 +173,24 @@ Vendored dependencies retain their own license files under third_party/.
 
 CPU visual encoding uses BLAS (OpenBLAS in the Linux prebuilt package), BSD 3-Clause.
 Copyright (c) 2011-2014, The OpenBLAS Project. License: third_party/licenses/OpenBLAS.txt.
+
+ninfer-v100xN modifications
+---------------------------
+Copyright 2026 mizuno1982.
+Source: https://github.com/mizuno1982/ninfer-v100xN
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This tree is a fork of tuxKOH/firefly at commit 7900d6ce. The modifications add
+a built-in web monitor, a slimmed runtime image, TP2 text concurrency above one,
+build-version reporting, and the standby orchestration for the 1208 MTP artifact.
+They touch, in summary:
+
+  * src/serve            built-in web monitor port; monitor and API base named in
+                         the startup log; build version on the log's first line
+  * src/targets          Qwen4 TP2 text concurrency admitted above one (startup gate)
+  * Dockerfile           runtime image slimmed to ubuntu plus libcudart
+  * deploy/standby-1208  standby orchestration switched to the slim image
+  * eval/, docs/         1208 measurement rounds, the concurrency-gate and
+                         512K-profile results, production-restore and
+                         standby-archival notes
+  * build                python3 installed so CUTLASS can configure
