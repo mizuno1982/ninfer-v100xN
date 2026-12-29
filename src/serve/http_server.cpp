@@ -287,7 +287,7 @@ void HttpServer::register_routes() {
     server_.set_pre_routing_handler([this](const httplib::Request& req, httplib::Response& res) {
         // Every response, the authentication failures included, carries the build version, so a
         // caller can tell which build answered without a credential.
-        res.set_header("X-NInfer-Version", NINFER_VERSION);
+        res.set_header("X-NInfer-Version", options_.build_version);
         // The monitor page is a static document with no data of its own: every figure it shows is
         // fetched client-side from GET /metrics, which stays gated. Serving the page needs no
         // key -- otherwise a key-protected server would 401 the dashboard before it could ask

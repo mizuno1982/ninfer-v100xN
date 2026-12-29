@@ -20,6 +20,9 @@ inline constexpr std::size_t kDefaultResponseStoreBytes   = 256ULL << 20;
 
 struct ServeOptions {
     bool help_requested = false;
+    // `<VERSION>+<build id>` of this binary, set by ninfer-serve from its build stamp (not a
+    // flag): the X-NInfer-Version header and the server_start record report it.
+    std::string build_version;
     std::string artifact_path;
     std::string host = "127.0.0.1";
     int port         = 8080;

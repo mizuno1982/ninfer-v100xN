@@ -1,3 +1,4 @@
+#include "ninfer_build_id.h"
 #include "ninfer/memory_plan.h"
 #include <nlohmann/json.hpp>
 #include "product/load_progress/load_progress.h"
@@ -44,7 +45,10 @@ int main(int argc, char** argv) {
     try {
         const bool estimate = argc > 2 && std::string_view(argv[1]) == "--estimate-memory";
         if (estimate) { --argc; ++argv; }
-        const ninfer::serve::ServeOptions options = ninfer::serve::parse_serve_options(argc, argv);
+        ninfer::serve::ServeOptions options = ninfer::serve::parse_serve_options(argc, argv);
+        // The build stamp of this binary, so the served version identity names the build it
+        // came from rather than only the release version.
+        options.build_version = std::string(NINFER_VERSION) + "+" + NINFER_BUILD_ID;
         if (options.help_requested) {
             std::cout << ninfer::serve::serve_usage_text(argv[0]);
             return 0;
@@ -77,8 +81,9 @@ int main(int argc, char** argv) {
             "sm_8x";
 #endif
         ninfer::serve::write_console_log(ninfer::serve::ConsoleLogLevel::Info,
-            std::string("NInfer V100xN v") + NINFER_VERSION + " build " + __DATE__ +
-                std::string(" (CUDA ") + build_arch + ')');
+            std::string(NINFER_PRODUCT_NAME) + ' ' + NINFER_VERSION + " build " +
+                NINFER_BUILD_ID + std::string(" (CUDA ") + build_arch + ", " + NINFER_TOOLCHAIN +
+                ')');
         ninfer::serve::write_console_log(ninfer::serve::ConsoleLogLevel::Info, "loading model...");
         auto load_progress_options        = ninfer::product::stderr_load_progress_options();
         load_progress_options.line_prefix = [] {

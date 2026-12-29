@@ -14,9 +14,6 @@ endif()
 
 project(ninfer VERSION 0.4.2 LANGUAGES C CXX CUDA)
 
-# The served banner reports this version, so it has one source of truth.
-add_compile_definitions(NINFER_VERSION="${PROJECT_VERSION}")
-
 if(CMAKE_CUDA_ARCHITECTURES STREQUAL "70")
   if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13)
     message(FATAL_ERROR "Volta sm_70 requires CUDA 12.8; CUDA 13 removed Volta compilation")
@@ -132,6 +129,34 @@ find_package(Threads REQUIRED)
 set(BLA_SIZEOF_INTEGER 4)
 set(BLA_PREFER_PKGCONFIG ON)
 find_package(BLAS REQUIRED)
+
+# The build id is stamped at BUILD time (see cmake/GenerateBuildId.cmake) into a generated header,
+# so it reflects the tree actually being compiled rather than the last configure. Every product
+# binary records it in its startup log ("build <id>"), and the served X-NInfer-Version header
+# carries it. The header is only rewritten when its content changes, so only the files that
+# include it recompile when the id does. The header also names the CUDA compiler and
+# architectures of the build (NINFER_TOOLCHAIN), which the startup log prints beside the id: the
+# same sources can compile wrong with another nvcc release, so a report needs the toolkit as
+# well as the stamp.
+set(NINFER_BUILD_ID_HEADER "${CMAKE_BINARY_DIR}/generated/ninfer_build_id.h")
+string(REPLACE ";" " " _ninfer_toolchain_architectures "${CMAKE_CUDA_ARCHITECTURES}")
+add_custom_target(ninfer_build_id_stamp ALL
+  COMMAND ${CMAKE_COMMAND}
+          -DSRC_DIR=${CMAKE_SOURCE_DIR}
+          -DOUT=${NINFER_BUILD_ID_HEADER}
+          "-DTOOLCHAIN=nvcc ${CMAKE_CUDA_COMPILER_VERSION}, ${_ninfer_toolchain_architectures}"
+          -P ${CMAKE_SOURCE_DIR}/cmake/GenerateBuildId.cmake
+  BYPRODUCTS ${NINFER_BUILD_ID_HEADER}
+  COMMENT "Stamping NINFER build id from the release record (build-time)"
+  VERBATIM)
+
+# A product binary depends on the stamp, and lists the header as a source so a changed id
+# recompiles its main.cpp under every generator.
+function(ninfer_stamp_build_id target)
+  add_dependencies(${target} ninfer_build_id_stamp)
+  target_sources(${target} PRIVATE ${NINFER_BUILD_ID_HEADER})
+  target_include_directories(${target} PRIVATE ${CMAKE_BINARY_DIR}/generated)
+endfunction()
 
 # --- Subdirectories ----------------------------------------------------------
 add_subdirectory(src)
