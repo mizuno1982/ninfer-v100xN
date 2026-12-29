@@ -37,7 +37,7 @@ name: ninfer-1208-standby
 
 services:
   ninfer:
-    image: ${NINFER_IMAGE:-ninfer-v100xn:0.4.2-slim}
+    image: ${NINFER_IMAGE:-ghcr.io/mizuno1982/ninfer-v100xn:v0.4.2}
     container_name: ninfer-1208-standby
     # 手工启停的备用件：永不自动启动（主机重启时让位给现网）
     restart: "no"
@@ -176,6 +176,11 @@ services:
       - --log-stats-interval-ms
       - "${NINFER_LOG_STATS_INTERVAL_MS:-1000}"
       - --preserve-thinking
+      # --- thinking：默认走工件的默认（非 thinking）模式 ---
+      # 服务端默认 thinking=on 会让 NVFP4 的输出多出约 1.8 倍的 reasoning，
+      # 与工件自带采样器的默认值不一致；--no-thinking 让服务端默认取工件的
+      # non-thinking 档，客户端仍可按请求覆盖。
+      - --no-thinking
       - --cors
       - --api-key
       - "${NINFER_API_KEY:-}"
