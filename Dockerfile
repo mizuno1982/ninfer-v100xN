@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM nvidia/cuda:12.8.1-devel-ubuntu24.04 AS build
+FROM nvidia/cuda:12.9.1-devel-ubuntu24.04 AS build
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG CUDA_ARCH=70

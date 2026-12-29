@@ -39,9 +39,10 @@ docker run --rm --name ninfer-tp4 --gpus '"device=0,1,2,3"' --ipc=host \
 
 ## 从源码构建的运行时镜像
 
-仓库根目录的 `Dockerfile` 用 `nvidia/cuda:12.8.1-devel-ubuntu24.04` 作**构建阶段**（编译 CUDA
+仓库根目录的 `Dockerfile` 用 `nvidia/cuda:12.9.1-devel-ubuntu24.04` 作**构建阶段**（编译 CUDA
 所需，只贡献产物，不进最终镜像），**运行时阶段是 `ubuntu:24.04`**，只从工具链里复制一个文件：
-`libcudart.so.12`。
+`libcudart.so.12`。CUDA 12.9 是 sm_70 支持的最后一个工具链系列（CUDA 13 移除了 sm_70），
+宿主上已有的 12.9.1 镜像可以直接构建，不需要下载。
 
 ```bash
 docker build -f Dockerfile --build-arg CUDA_ARCH=70 --build-arg BUILD_JOBS=6 \
@@ -90,7 +91,7 @@ TP4 时在 `.env` 中设置 `NINFER_TP=4` 和 `NINFER_DEVICES=0,1,2,3`。
 
 宿主机需要 Linux、可用的 NVIDIA 驱动、Docker Compose v2 和
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)。
-镜像内置 CUDA 12.8，默认编译 SM70，面向两张 V100 16 GB；宿主机无需安装 CUDA 编译器。
+镜像内置 CUDA 12.9 runtime，默认编译 SM70，面向两张 V100 16 GB；宿主机无需安装 CUDA 编译器。
 
 ```bash
 docker compose build

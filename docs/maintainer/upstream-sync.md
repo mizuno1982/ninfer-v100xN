@@ -42,6 +42,28 @@ Do **not** adopt upstream changes that:
 
 Add new exclusions here as they arise, each with a one-line reason.
 
+## Publishing
+
+```sh
+scripts/release.sh        # tag the current HEAD with the VERSION version, push master + tag
+scripts/publish-image.sh  # build the runtime image and push it to ghcr
+```
+
+The ghcr repository is `ghcr.io/mizuno1982/ninfer-v100xn` — **all lowercase**. Docker
+rejects a repository name with an uppercase character before any upload happens.
+
+Two tags are published from one image: the version tag (`v0.4.2`) and the floating
+`sm70` tag.
+
+`docker push` of this image fails on large blobs with `timeout awaiting response
+headers`: the two engine binaries are ~530 MB each, and ghcr refuses a blob upload
+larger than 4 MiB, so the client has to split the blob and re-issue a commit request
+that outlives the default HTTP timeout. Re-running `docker push` restarts the same
+upload and fails the same way. `scripts/push-ghcr-blobs.sh` uploads the missing blobs
+through the registry API in 4 MiB chunks; after that `docker push` only has to publish
+the manifest. `scripts/publish-image.sh` calls it automatically when the first push
+fails.
+
 ## Decision ledger
 
 | Upstream commit | Date | Decision | Reason |
