@@ -628,6 +628,10 @@ struct DeviceMemoryReport {
 struct RuntimeStats {
     // Actual prompt tokens evaluated by prefill; resident prefix hits are excluded.
     std::uint64_t computed_prefill_tokens = 0;
+    // Sum of executor prefill-step wall time. Unlike the request-level prefill time, which
+    // only exists once the request finishes, this grows while a prefill is still running, so a
+    // monitor can divide the live token counter by it.
+    double prefill_wall_seconds = 0.0;
     // Tokens committed by decode rounds; the first token emitted by prefill is excluded.
     std::uint64_t committed_decode_tokens = 0;
     // Decode batch executions and the sum of their batch sizes.

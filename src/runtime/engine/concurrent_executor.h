@@ -763,7 +763,14 @@ private:
         if (request == nullptr || request->decode_ready) {
             throw std::logic_error("staged prefill lane has invalid request state");
         }
+        // The step runs the prefill chunk on the device and returns once it has landed, so the
+        // elapsed time is the chunk's execution time. Accumulating it here makes the prefill
+        // wall time visible while the request is still prefilling; the per-request timing the
+        // packages keep only exists once the request finishes.
+        const auto prefill_started = Clock::now();
         const PrefillStepResult step  = instance_.program->advance_prefill_lane(lane);
+        cumulative_stats_.prefill_wall_seconds +=
+            std::chrono::duration<double>(Clock::now() - prefill_started).count();
         const bool cancel_at_boundary = request->cancelled.load(std::memory_order_acquire);
         resolve_prefill_step(request, step, cancel_at_boundary);
         publish_runtime_stats();
@@ -929,8 +936,16 @@ private:
             }
             publish_runtime_stats();
             target_started                = true;
+            // The first prefill chunk runs inside start_prefill_lane; the rest run inside
+            // advance_prefill_lane. Both land their device work before returning, so timing
+            // them here measures the chunk execution time. Accumulating it in the Engine makes
+            // the prefill wall time visible while the request is still prefilling; the
+            // per-request timing the packages keep only exists once the request finishes.
+            const auto prefill_started    = Clock::now();
             const PrefillStepResult first = instance_.program->start_prefill_lane(
                 lane, std::move(request->prompt), std::move(selected_plan), transient);
+            cumulative_stats_.prefill_wall_seconds +=
+                std::chrono::duration<double>(Clock::now() - prefill_started).count();
             if (!first.complete && (!prefill_lane_ || *prefill_lane_ != lane)) {
                 throw std::logic_error("partial prefill did not retain its execution owner");
             }

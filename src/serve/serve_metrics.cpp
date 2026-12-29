@@ -1,6 +1,5 @@
 #include "serve/serve_metrics.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -79,12 +78,6 @@ void ServeMetrics::record_done(const GenerationOutcome& outcome) {
     const std::lock_guard lock(mutex_);
     ++requests_total_;
     prefix_cache_hit_tokens_total_ += metrics.prefix_cache_hit_tokens;
-    // The prefill the engine actually computed for this request: the prompt less the prefix it
-    // reused. The seconds are the same request's prefill execution time, so the two counters
-    // cover the same work.
-    prefill_tokens_total_ += static_cast<std::uint64_t>(std::max(
-        0, outcome.prompt_tokens - static_cast<int>(metrics.prefix_cache_hit_tokens)));
-    prefill_seconds_total_ += metrics.prefill_seconds;
 }
 
 void ServeMetrics::record_failure() {
@@ -100,15 +93,16 @@ void ServeMetrics::record_rejection() {
 std::string ServeMetrics::render(const ninfer::RuntimeStats& stats, double uptime_seconds,
                                  std::span<const ninfer::GpuReading> gpus,
                                  const ninfer::HostReading& host) const {
-    // The Engine's counters cover every unit of work it executed, in-flight work included. The
-    // decode pair comes from it directly; the prefill pair is accumulated here from the same
-    // requests, so tokens and seconds always describe the same work.
+    // The Engine's counters cover every unit of work it executed, in-flight work included, so
+    // both pairs come from it directly: the prefill pair while the request is still prefilling,
+    // the decode pair while the request is still generating. Tokens and seconds of one pair
+    // always describe the same work.
     const auto predicted_tokens = static_cast<double>(stats.committed_decode_tokens);
     const double decode_seconds = stats.decode_wall_seconds;
 
     const std::lock_guard lock(mutex_);
-    const auto prompt_tokens    = static_cast<double>(prefill_tokens_total_);
-    const double prefill_seconds = prefill_seconds_total_;
+    const auto prompt_tokens    = static_cast<double>(stats.computed_prefill_tokens);
+    const double prefill_seconds = stats.prefill_wall_seconds;
     const auto admitted         = static_cast<double>(stats.running_requests) +
                              static_cast<double>(stats.prefilling_requests) +
                              static_cast<double>(stats.waiting_requests);

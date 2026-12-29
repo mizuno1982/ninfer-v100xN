@@ -44,8 +44,6 @@ private:
     std::uint64_t requests_failed_total_         = 0;
     std::uint64_t requests_rejected_total_       = 0;
     std::uint64_t prefix_cache_hit_tokens_total_ = 0;
-    std::uint64_t prefill_tokens_total_          = 0;
-    double prefill_seconds_total_                = 0.0;
 };
 
 } // namespace ninfer::serve
