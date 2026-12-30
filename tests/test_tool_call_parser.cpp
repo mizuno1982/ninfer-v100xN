@@ -40,6 +40,34 @@ int test_single_call() {
     return failures;
 }
 
+int test_terminal_invoke() {
+    using namespace ninfer::serve;
+    const std::string prefix = "Before\n<tool_call>\n<function=compress>\n";
+    const std::string open = prefix + "<parameter=content>\nsummary text\n";
+    const std::string closed = open + "</parameter>\n";
+    int failures = 0;
+    for (const auto* suffix : {"</invoke>\n", "</invoke>\n</tool_call>"}) {
+        const auto text = closed + suffix;
+        const auto parsed = parse_qwen_tool_call_output(text, 64);
+        failures += check(parsed.is_tool_call_response && parsed.content == "Before" &&
+                          parsed.tool_calls.size() == 1 && parsed.tool_calls[0].name == "compress" &&
+                          Json::parse(parsed.tool_calls[0].arguments_json) == Json{{"content", "summary text"}},
+                          "terminal invoke did not preserve the complete parameter");
+        ToolCallStreamFilter filter;
+        std::string visible;
+        for (char c : text) { visible += filter.feed(std::string_view(&c, 1)); }
+        visible += filter.finish(parsed.content);
+        failures += check(visible == "Before", "stream leaked recovered tool markup");
+    }
+    for (const auto& text : {open, closed, open + "</invoke>", prefix + "</invoke>",
+                             closed + "</invoke> trailing", closed + "</invoke></think>"}) {
+        const auto parsed = parse_qwen_tool_call_output(text, 64);
+        failures += check(!parsed.is_tool_call_response && parsed.tool_calls.empty() &&
+                          parsed.content == text, "ambiguous invoke became an executable call");
+    }
+    return failures;
+}
+
 int test_multiple_calls_and_json_values() {
     const ninfer::serve::ParsedToolCallOutput parsed = ninfer::serve::parse_qwen_tool_call_output(
         "<tool_call>\n"
@@ -269,6 +297,7 @@ int test_unclosed_nested_calls() {
 int main() {
     int failures = 0;
     failures += test_single_call();
+    failures += test_terminal_invoke();
     failures += test_multiple_calls_and_json_values();
     failures += test_malformed_falls_back_to_text();
     failures += test_suffix_after_tool_falls_back_to_text();

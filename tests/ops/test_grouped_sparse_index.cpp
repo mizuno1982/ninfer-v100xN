@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -216,6 +217,18 @@ int residency_scores_case(bool fp16,int committed_tokens) {
     return failures;
 }
 
+double score_oracle(const float* query, const float* key) {
+    double score = 0;
+    for (int h = 0; h < 4; ++h) {
+        double dot = 0;
+        for (int d = 0; d < 128; ++d) {
+            dot += static_cast<double>(query[h * 128 + d]) * key[d];
+        }
+        score += std::max(0.0, dot);
+    }
+    return score / std::sqrt(128.0);
+}
+
 int score_case(bool fp16=false,int groups=21250,int tokens=5,bool wide_range=false) {
     std::vector<float> query(128 * 4 * tokens), keys(128 * groups);
     fill_uniform(query, 541, -1.F, 1.F);
@@ -238,15 +251,7 @@ int score_case(bool fp16=false,int groups=21250,int tokens=5,bool wide_range=fal
     std::vector<double> expected(actual.size());
     for (int t = 0; t < tokens; ++t) {
         for (int g = 0; g < groups; ++g) {
-            double score = 0;
-            for (int h = 0; h < 4; ++h) {
-                double dot = 0;
-                for (int d = 0; d < 128; ++d) {
-                    dot += static_cast<double>(query[(t * 4 + h) * 128 + d]) * keys[g * 128 + d];
-                }
-                score += std::max(0.0, dot);
-            }
-            expected[t * groups + g] = score / std::sqrt(128.0);
+            expected[t * groups + g] = score_oracle(query.data() + t * 512, keys.data() + g * 128);
         }
     }
     int failures=verify_pointwise("positive multihead QK FP64", std::vector<double>(actual.begin(), actual.end()), expected, {1e-6, 2e-6}) +
@@ -265,9 +270,7 @@ int score_case(bool fp16=false,int groups=21250,int tokens=5,bool wide_range=fal
         cuda_check(cudaGraphLaunch(exec,stream),"score changed-input replay");cuda_synchronize(stream);
         std::vector<float> replay(actual.size());scores.copy_to_host(replay.data(),scores.bytes());
         for(int t=0;t<tokens;++t)for(int g=0;g<groups;++g){
-            double score=0;
-            for(int h=0;h<4;++h){double dot=0;for(int d=0;d<128;++d)dot+=static_cast<double>(query[(t*4+h)*128+d])*keys[g*128+d];score+=std::max(0.,dot);}
-            expected[t*groups+g]=score/std::sqrt(128.);
+            expected[t*groups+g]=score_oracle(query.data()+t*512,keys.data()+g*128);
         }
         failures+=verify_pointwise("changed-input score Graph FP64",std::vector<double>(replay.begin(),replay.end()),expected,{1e-6,2e-6});
         for(int width:{1,3,7}){
@@ -285,6 +288,75 @@ int score_case(bool fp16=false,int groups=21250,int tokens=5,bool wide_range=fal
     }
     return failures;
 }
+
+#ifdef NINFER_VOLTA_BUILD
+// Check every FP32 word against the unbounded scorer, then shrink the
+// frontier on replay and check all remaining visible scores against FP64.
+int visible_prefill_case(int tokens,int groups){
+    std::vector<float> query(512*tokens),keys(128*groups);
+    fill_uniform(query,751+tokens,-1,1);
+    fill_uniform(keys,925+groups,-1,1);
+    round_to_a16(query,true);round_to_a16(keys,true);
+    if(tokens>8){
+        // Force FP16 scaling overflow in the second query of one pair,
+        // the first of another, and one key column shared by all queries.
+        query[512]=512.F;
+        query[2*512]=-512.F;
+        std::fill_n(query.begin()+4*512,512,0.F);
+        keys[128]=512.F;
+    }
+    auto dq=to_device_a16(query,true),dk=to_device_a16(keys,true);
+    std::vector<int> positions(tokens);
+    std::iota(positions.begin(),positions.end(),4*groups-tokens);
+    auto dp=to_device(positions);
+    const auto words=std::size_t(tokens)*groups;
+    GuardedDeviceBuffer actual(words*4,groups*4),reference(words*4);
+    Tensor q(dq.p,DType::FP16,{128,4,tokens}),k(dk.p,DType::FP16,{128,groups});
+    Tensor pos(dp.p,DType::I32,{tokens}),out(actual.data(),DType::FP32,{groups,tokens});
+    Tensor ref(reference.data(),DType::FP32,{groups,tokens});
+    ops::positive_multihead_scores(q,k,ref,nullptr);
+    cuda_synchronize();
+    auto expected=from_device<std::uint32_t>(reference.data(),words);
+    cudaStream_t stream;
+    cudaGraph_t graph;
+    cudaGraphExec_t exec;
+    cuda_check(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking),"visible score stream");
+    cuda_check(cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal),"visible score capture");
+    ops::positive_multihead_visible_scores(q,k,pos,out,stream);
+    cuda_check(cudaStreamEndCapture(stream,&graph),"visible score end");
+    cuda_check(cudaGraphInstantiate(&exec,graph,0),"visible score instantiate");
+    int failures=reference.verify_guards("full reference scores");
+    for(int replay=0;replay<2;++replay){
+        if(replay){
+            std::iota(positions.begin(),positions.end(),4);
+            dp.copy_from_host(positions.data(),positions.size()*sizeof(int));
+        }
+        actual.fill(0xcc);
+        cuda_synchronize();
+        cuda_check(cudaGraphLaunch(exec,stream),"visible score replay");
+        cuda_synchronize(stream);
+        const auto bits=from_device<std::uint32_t>(actual.data(),words);
+        if(replay){
+            const int visible=(positions.back()+1)/4;
+            std::vector<double> observed(tokens*visible),oracle(tokens*visible);
+            for(int t=0;t<tokens;++t){
+                std::fill(expected.begin()+t*groups+visible,expected.begin()+(t+1)*groups,0xccccccccU);
+                for(int g=0;g<visible;++g){
+                    observed[t*visible+g]=std::bit_cast<float>(bits[t*groups+g]);
+                    oracle[t*visible+g]=score_oracle(query.data()+t*512,keys.data()+g*128);
+                }
+            }
+            failures+=verify_pointwise("visible prefill Graph FP64",observed,oracle,{1e-6,2e-6});
+        }
+        failures+=verify_exact("visible prefill score bits",bits,expected);
+        failures+=actual.verify_guards("visible prefill scores");
+    }
+    cuda_check(cudaGraphExecDestroy(exec),"visible score exec destroy");
+    cuda_check(cudaGraphDestroy(graph),"visible score graph destroy");
+    cuda_check(cudaStreamDestroy(stream),"visible score stream destroy");
+    return failures;
+}
+#endif
 
 int common_max_case(int tokens,int groups){
     std::vector<float> query(512*tokens),keys(128*groups);
@@ -332,6 +404,12 @@ int common_max_case(int tokens,int groups){
 int main() {
     if (cuda_unavailable()) return 77;
     int failures = score_case();
+#ifdef NINFER_VOLTA_BUILD
+    for(int tokens:{1,4,5,6,7,8,9,10,11,12,13,14,15,16,17,31,33,65,257,1024})
+        failures+=visible_prefill_case(tokens,2051);
+    failures+=visible_prefill_case(256,32768);
+    failures+=visible_prefill_case(32,262144);
+#endif
     for(int tokens=1;tokens<=8;++tokens)failures+=common_max_case(tokens,21250);
     for(auto [groups,tokens]:std::array<std::pair<int,int>,5>{{{1,1},{513,6},{1922,31},{21250,5},{2048,65}}})
         failures+=score_case(true,groups,tokens);

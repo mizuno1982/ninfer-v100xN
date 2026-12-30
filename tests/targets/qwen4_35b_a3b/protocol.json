@@ -542,6 +542,41 @@
         }
       ],
       "enable_thinking": true,
+      "reasoning_effort": "high",
+      "ids": [
+        248045,
+        8678,
+        198,
+        24342,
+        286,
+        4879,
+        369,
+        716,
+        310,
+        1496,
+        13,
+        248046,
+        198,
+        248045,
+        846,
+        198,
+        7945,
+        248046,
+        198,
+        248045,
+        74455,
+        198,
+        248068
+      ]
+    },
+    {
+      "messages": [
+        {
+          "role": "user",
+          "content": "task"
+        }
+      ],
+      "enable_thinking": true,
       "reasoning_effort": "xhigh",
       "ids": [
         248045,

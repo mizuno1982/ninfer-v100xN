@@ -160,27 +160,29 @@ __global__ void score_residency_pages(const A16* queries,const std::int64_t* key
     }
 }
 
-// Each warp owns one token with its four heads repeated into the same M8
-// instruction rows, independent of call width or prefill partition. Four
-// warps reuse a K128/N32 key tile. The original FP16 operands are scaled by
+// The ordinary path repeats four heads across the M8 rows. Wide prefill
+// can instead put an independent token in rows 4..7 of every quadpair.
+// Warps reuse a K128/N32 key tile. The original FP16 operands are scaled by
 // 256 before MMA to protect small values, then scaled back once in FP32.
 #ifdef NINFER_VOLTA_BUILD
-template<int QueryWarps,bool Bounded>
+template<int QueryWarps,bool Bounded,int QueriesPerWarp=1>
 __device__ __forceinline__ void score_body(
     const __half* query,const __half* keys,float* scores,int groups,int tokens,const int* positions){
     const int visible=Bounded?min(groups,(positions[tokens-1]+1)/4):groups;
     if(blockIdx.x*32>=visible)return;
-    constexpr int query_rows=QueryWarps*4;
+    static_assert(QueriesPerWarp==1 || (Bounded && QueriesPerWarp==2));
+    constexpr int heads=4*QueriesPerWarp;
+    constexpr int query_rows=QueryWarps*heads;
     constexpr int width=32*QueryWarps;
     const int tid=threadIdx.x,lane=tid&31,warp=tid/32,qp=(lane>>2)&3;
-    const int r=(lane&3)+((lane&16)?4:0),token=blockIdx.y*QueryWarps+warp;
-    __shared__ __align__(16) __half x[QueryWarps][4][136],w[32][136];
-    __shared__ float products[QueryWarps][4][32];
+    const int r=(lane&3)+((lane&16)?4:0),first_token=(blockIdx.y*QueryWarps+warp)*QueriesPerWarp;
+    __shared__ __align__(16) __half x[QueryWarps][heads][136],w[32][136];
+    __shared__ float products[QueryWarps][heads][32];
     for(int pack=tid;pack<(query_rows+32)*16;pack+=width){
         const int row=pack/16,col=(pack%16)*8;
         const bool key=row>=query_rows;
         const int group=blockIdx.x*32+row-query_rows;
-        const int qt=blockIdx.y*QueryWarps+row/4;
+        const int qt=blockIdx.y*QueryWarps*QueriesPerWarp+row/4;
         uint4 raw=make_uint4(0,0,0,0);
         if(key?group<visible:qt<tokens){
             const auto* source=key?keys+static_cast<std::int64_t>(group)*128+col:
@@ -190,18 +192,18 @@ __device__ __forceinline__ void score_body(
         __align__(16) __half image[8];
 #pragma unroll
         for(int j=0;j<8;++j)image[j]=__float2half_rn(__half2float(reinterpret_cast<const __half*>(&raw)[j])*256.F);
-        auto* destination=key?&w[row-query_rows][col]:&x[row/4][row%4][col];
+        auto* destination=key?&w[row-query_rows][col]:&x[row/heads][row%heads][col];
         *reinterpret_cast<uint4*>(destination)=*reinterpret_cast<const uint4*>(image);
     }
     __syncthreads();
-    if(!Bounded || token<tokens){
+    if(!Bounded || first_token<tokens){
     float dot[8]={};
 #pragma unroll
     for(int first=0;first<128;first+=16){
         unsigned a[8],b[8];
 #pragma unroll
         for(int part=0;part<2;++part){
-            const uint4 q=*reinterpret_cast<const uint4*>(&x[warp][r%4][first+part*8]);
+            const uint4 q=*reinterpret_cast<const uint4*>(&x[warp][r%heads][first+part*8]);
             const uint4 k=*reinterpret_cast<const uint4*>(&w[qp*8+r][first+part*8]);
             a[part*4]=__byte_perm(q.x,q.z,0x5410);a[part*4+1]=__byte_perm(q.x,q.z,0x7632);
             a[part*4+2]=__byte_perm(q.y,q.w,0x5410);a[part*4+3]=__byte_perm(q.y,q.w,0x7632);
@@ -215,31 +217,41 @@ __device__ __forceinline__ void score_body(
     for(int j=0;j<8;++j){
         const int head=(j&2)+((lane&16)?4:0)+(lane&1);
         const int col=qp*8+(j&1)+(((lane>>1)&1)<<1)+((j>>2)<<2);
-        if(head<4)products[warp][head][col]=dot[j]*0x1p-16F;
+        if(head<heads)products[warp][head][col]=dot[j]*0x1p-16F;
     }
     }
     __syncthreads();
     const int group=blockIdx.x*32+lane;
-    if(token>=tokens || group>=visible)return;
-    float total=0;
-    bool fallback=false;
+    if(group>=visible)return;
+    // All warps have passed both barriers. Ignore an odd tail's zero-padded
+    // companion and keep the original head order and fallback per query.
+    for(int i=0;i<QueriesPerWarp;++i){
+        const int token=first_token+i;
+        if(token>=tokens)return;
+        float total=0;
+        bool fallback=false;
 #pragma unroll
-    for(int head=0;head<4;++head){const float value=products[warp][head][lane];fallback|=!isfinite(value);total+=fmaxf(value,0.F);}
-    if(fallback){
-        total=0;
         for(int head=0;head<4;++head){
-            double value=0;
-            for(int d=0;d<128;++d)value+=static_cast<double>(__half2float(query[(static_cast<std::int64_t>(token)*4+head)*128+d]))*
-                __half2float(keys[static_cast<std::int64_t>(group)*128+d]);
-            total+=fmaxf(static_cast<float>(value),0.F);
+            const float value=products[warp][4*i+head][lane];
+            fallback|=!isfinite(value);
+            total+=fmaxf(value,0.F);
         }
+        if(fallback){
+            total=0;
+            for(int head=0;head<4;++head){
+                double value=0;
+                for(int d=0;d<128;++d)value+=static_cast<double>(__half2float(query[(static_cast<std::int64_t>(token)*4+head)*128+d]))*
+                    __half2float(keys[static_cast<std::int64_t>(group)*128+d]);
+                total+=fmaxf(static_cast<float>(value),0.F);
+            }
+        }
+        scores[static_cast<std::int64_t>(token)*groups+group]=total*0.08838834764831845F;
     }
-    scores[static_cast<std::int64_t>(token)*groups+group]=total*0.08838834764831845F;
 }
-template<int QueryWarps,bool Bounded>
+template<int QueryWarps,bool Bounded,int QueriesPerWarp=1>
 __global__ __launch_bounds__(QueryWarps*32,2) void score_groups_fp16_mma(
     const __half* query,const __half* keys,float* scores,int groups,int tokens,const int* positions){
-    score_body<QueryWarps,Bounded>(query,keys,scores,groups,tokens,positions);
+    score_body<QueryWarps,Bounded,QueriesPerWarp>(query,keys,scores,groups,tokens,positions);
 }
 struct ScoreBatch {
     const __half* query[8];
@@ -465,7 +477,11 @@ void positive_multihead_visible_scores(const Tensor& query,const Tensor& keys,co
     const auto* logical_positions=static_cast<const int*>(positions.data);
     auto* output=static_cast<float*>(scores.data);
     const unsigned x=(groups+31)/32;
-    if(tokens==5){
+    // Keep verifier widths on the single-query path.
+    if(tokens>8){
+        score_groups_fp16_mma<4,true,2><<<dim3(x,(tokens+7)/8),128,0,stream>>>(
+            queries,key_rows,output,groups,tokens,logical_positions);
+    }else if(tokens==5){
         score_groups_fp16_mma<8,true><<<dim3(x,1),256,0,stream>>>(
             queries,key_rows,output,groups,tokens,logical_positions);
     }else{

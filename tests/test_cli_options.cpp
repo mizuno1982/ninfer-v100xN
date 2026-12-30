@@ -196,6 +196,8 @@ int main() {
               ram.ram_kv.budget_bytes == 32000000000ULL,
           "RAM KV did not separate logical and resident capacity");
     check(parse_cli(base()).ram_kv.gpu_tokens == 0, "RAM KV unexpectedly enabled by default");
+    check(parse_cli(with({"--reasoning-effort", "high"})).reasoning_effort ==
+              ninfer::ReasoningEffort::High, "CLI must preserve native high effort");
     check_vision_budget();
     if (failures != 0) {
         std::cerr << failures << " CLI option check(s) failed\n";

@@ -198,6 +198,14 @@ int test_reasoning_effort() {
         const auto graded = resolve_prompt_semantics(request, ServeOptions{}, effort_capabilities());
         failures += check(graded.enable_thinking && graded.reasoning_effort == expected,
                           std::string("incorrect Responses graded mapping: ") + wire);
+        if (std::string_view(wire) == "high") {
+            auto qwen4 = effort_capabilities();
+            qwen4.reasoning_effort.medium = false;
+            qwen4.reasoning_effort.high = true;
+            failures += check(resolve_prompt_semantics(request, ServeOptions{}, qwen4).reasoning_effort ==
+                                  ninfer::ReasoningEffort::High,
+                              "Responses upgraded native high to xhigh");
+        }
         const auto toggle = resolve_prompt_semantics(
             request, ServeOptions{}, ninfer::PromptCapabilities{.enable_thinking = true});
         failures += check(toggle.enable_thinking && !toggle.reasoning_effort,

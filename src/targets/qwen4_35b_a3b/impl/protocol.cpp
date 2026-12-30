@@ -141,6 +141,7 @@ EncodedChat encode_chat(const text::TiktokenBpe& tokenizer,PromptInput input,con
         if(!input.options.enable_thinking)throw std::invalid_argument("Qwen4 reasoning effort conflicts with thinking off");
         switch(*input.options.reasoning_effort){
         case ReasoningEffort::Low:effort="low";break;
+        case ReasoningEffort::High:effort="high";break;
         case ReasoningEffort::XHigh:effort="xhigh";break;
         case ReasoningEffort::Medium:throw std::invalid_argument("Qwen4 does not define medium reasoning effort");
         }

@@ -29,8 +29,13 @@ int main(){
             prompt.options.enable_thinking=row.at("enable_thinking").get<bool>();
             prompt.options.add_generation_prompt=row.value("add_generation_prompt",true);
             prompt.options.preserve_thinking=row.value("preserve_thinking",true);
-            if(row.contains("reasoning_effort"))prompt.options.reasoning_effort=
-                row.at("reasoning_effort")=="low"?ReasoningEffort::Low:ReasoningEffort::XHigh;
+            if(row.contains("reasoning_effort")){
+                const auto effort=row.at("reasoning_effort").get<std::string>();
+                if(effort=="low")prompt.options.reasoning_effort=ReasoningEffort::Low;
+                else if(effort=="high")prompt.options.reasoning_effort=ReasoningEffort::High;
+                else if(effort=="xhigh")prompt.options.reasoning_effort=ReasoningEffort::XHigh;
+                else throw std::runtime_error("unknown fixture reasoning effort: "+effort);
+            }
             if(row.contains("tools"))
                 for(const auto& tool:row.at("tools"))prompt.options.tool_jsons.push_back(tool.dump());
             for(const auto& message:row.at("messages")){

@@ -447,7 +447,7 @@ std::uint32_t Frontend::count_tokens(PromptInput input,const PreparationControl&
     return prepare(std::move(input),control).summary().prompt_tokens;
 }
 PromptCapabilities Frontend::prompt_capabilities()const noexcept{
-    return {.enable_thinking=true,.reasoning_effort={.low=true,.xhigh=true}};
+    return {.enable_thinking=true,.reasoning_effort={.low=true,.high=true,.xhigh=true}};
 }
 OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,const StopPolicy& caller,
     const OutputOptions& output,std::optional<std::uint32_t> thinking_budget)const{

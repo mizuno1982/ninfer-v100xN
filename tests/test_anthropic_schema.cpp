@@ -567,6 +567,12 @@ int test_reasoning_effort() {
     Json high                            = base;
     high["output_config"]                = Json{{"effort", "high"}};
     const GenerationRequest high_request = parse_messages_request(high, default_limits());
+    auto qwen4 = effort_capabilities();
+    qwen4.reasoning_effort.medium = false;
+    qwen4.reasoning_effort.high = true;
+    failures += check(resolve_prompt_semantics(high_request, default_server(), qwen4).reasoning_effort ==
+                          ninfer::ReasoningEffort::High,
+                      "native high effort did not reach the Qwen4 template");
     failures += check(api_code([&] {
                           (void)resolve_prompt_semantics(high_request, default_server(),
                                                          effort_capabilities());

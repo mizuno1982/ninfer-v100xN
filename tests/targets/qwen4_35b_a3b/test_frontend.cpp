@@ -188,6 +188,9 @@ int main(){
         auto tokenizer=qwen4::make_tokenizer(ranks,config);
         const auto generation=read(root/"generation_config.json");
         qwen4::Frontend frontend(ranks,config,generation);
+        const auto efforts=frontend.prompt_capabilities().reasoning_effort;
+        require(efforts.low && efforts.high && efforts.xhigh && !efforts.medium,
+                "unexpected Qwen4 reasoning levels");
         PromptInput input;input.messages.push_back({.parts={{.text="question"}}});
         auto thinking=frontend.prepare(std::move(input));
         auto output=frontend.make_output_session(thinking,{}, {},2);

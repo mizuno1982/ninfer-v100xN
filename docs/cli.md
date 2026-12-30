@@ -297,7 +297,7 @@ floating-point rounding and outputs.
 | `--no-cuda-graph` | disable CUDA Graph decode | graphs on |
 | `--no-thinking` | disable thinking in prompt rendering | thinking on |
 | `--thinking-budget N` | cap reasoning tokens and continue with content | unlimited |
-| `--reasoning-effort low\|medium\|xhigh` | select an effort exposed by the loaded chat template | template default |
+| `--reasoning-effort low\|medium\|high\|xhigh` | select an effort exposed by the loaded chat template | template default |
 | `--greedy` | exact argmax decoding | off |
 | `--ignore-eos` | drop the checkpoint's own end-of-turn token ids from the request stop policy | off |
 | `--temperature F` | sampling temperature override | registered model/mode default |

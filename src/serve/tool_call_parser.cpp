@@ -80,6 +80,7 @@ constexpr std::string_view kToolOpen      = "<tool_call>";
 constexpr std::string_view kToolClose     = "</tool_call>";
 constexpr std::string_view kFunctionOpen  = "<function=";
 constexpr std::string_view kFunctionClose = "</function>";
+constexpr std::string_view kInvokeClose   = "</invoke>";
 constexpr std::string_view kParamOpen     = "<parameter=";
 constexpr std::string_view kParamClose    = "</parameter>";
 
@@ -90,7 +91,20 @@ bool is_call_open(std::string_view text, std::size_t pos) {
     return starts_with_at(text, pos, kFunctionOpen);
 }
 
-bool consume_call_close(std::string_view text, std::size_t& pos) {
+bool consume_call_close(std::string_view text, std::size_t& pos, bool allow_invoke) {
+    // Some Qwen4 replies replace the entire closing pair with </invoke>.
+    // Only recover a terminal, top-level call after a complete parameter.
+    if (allow_invoke && starts_with_at(text, pos, kInvokeClose)) {
+        auto end = pos + kInvokeClose.size();
+        skip_ws(text, end);
+        if (starts_with_at(text, end, kToolClose)) {
+            end += kToolClose.size();
+            skip_ws(text, end);
+        }
+        if (end != text.size()) { return false; }
+        pos = end;
+        return true;
+    }
     std::size_t after = pos;
     if (!starts_with_at(text, after, kFunctionClose)) { return false; }
     after += kFunctionClose.size();
@@ -126,7 +140,7 @@ bool parse_call_at(std::string_view text, std::size_t& pos, std::size_t max_name
     Json args = Json::object();
     for (;;) {
         skip_ws(text, pos);
-        if (consume_call_close(text, pos)) { break; }
+        if (consume_call_close(text, pos, nesting == 0 && !args.empty())) { break; }
         if (!starts_with_at(text, pos, kParamOpen)) { return false; }
         const std::size_t key_begin = pos + kParamOpen.size();
         const std::size_t key_end   = text.find('>', key_begin);
@@ -163,7 +177,7 @@ bool parse_call_at(std::string_view text, std::size_t& pos, std::size_t max_name
                 // Tag spellings inside code/regex strings are data unless the
                 // surrounding grammar can continue with a sibling or call end.
                 if (starts_with_at(text, after, kParamOpen) ||
-                    consume_call_close(text, call_end)) {
+                    consume_call_close(text, call_end, nesting == 0)) {
                     const std::string raw = parameter_text(text.substr(value_begin, pos - value_begin));
                     auto parsed = Json::parse(raw, nullptr, false);
                     args[key] = parsed.is_discarded() ? Json(raw) : std::move(parsed);

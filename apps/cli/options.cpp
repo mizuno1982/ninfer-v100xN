@@ -110,6 +110,7 @@ KvCapacityPolicy parse_kv_capacity(const char* text) {
 ReasoningEffort parse_reasoning_effort(std::string_view text) {
     if (text == "low") { return ReasoningEffort::Low; }
     if (text == "medium") { return ReasoningEffort::Medium; }
+    if (text == "high") { return ReasoningEffort::High; }
     if (text == "xhigh") { return ReasoningEffort::XHigh; }
     throw std::invalid_argument("invalid reasoning-effort: " + std::string(text));
 }
@@ -130,7 +131,7 @@ std::string usage_text(const char* argv0) {
            "       [--presence-penalty F] [--frequency-penalty F] [--seed N] [--greedy]\n"
            "       [--stop-token-id N]... [--stop <text>]... [--reasoning-stop <text>]...\n"
            "       [--raw-output] [--print-token-ids] [--no-thinking] [--thinking-budget N] [--ignore-eos]\n"
-           "       [--reasoning-effort low|medium|xhigh] [--vision] [--vision-device gpu|gpu-tp4|cpu] [--vision-max-tokens N]\n"
+           "       [--reasoning-effort low|medium|high|xhigh] [--vision] [--vision-device gpu|gpu-tp4|cpu] [--vision-max-tokens N]\n"
            "       [--no-cuda-graph]\n"
            "\n"
            "Streams answer content to stdout and reasoning plus diagnostics to stderr.\n"

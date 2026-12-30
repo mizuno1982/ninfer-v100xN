@@ -449,14 +449,14 @@ artifact template's existing tool/reasoning-instruction composition.
 
 At startup, fly resolves prompt capabilities from the exact `frontend/chat_template.jinja`
 resource embedded in the loaded artifact. It does not infer them from the request's `model` field,
-the artifact identity, or a target profile. A recognized effort-capable template exposes `low`,
-`medium`, and `xhigh`; omitting effort uses that template's declared default. After any
+the artifact identity, or a target profile. Qwen4 exposes `low`, `high` (default when thinking), and `xhigh`.
+Graded Qwen3.8 templates expose `low`, `medium`, and `xhigh`. After any
 protocol-specific mapping described below, an effort not exposed by the loaded template
 returns HTTP 400 with code `reasoning_effort_not_supported` before prompt preparation.
 
-For Chat Completions, `reasoning_effort: "none"` disables thinking. `low`, `medium`, and `xhigh`
+For Chat Completions, `reasoning_effort: "none"` disables thinking. `low`, `medium`, `high`, and `xhigh`
 select the corresponding template effort when available. The other OpenAI protocol values
-`minimal`, `high`, and `max` are parsed but rejected when the loaded template does not expose them.
+`minimal` and `max` are parsed but rejected when the loaded template does not expose them.
 `enable_thinking` controls the same new-turn thinking switch; a contradictory combination with
 `reasoning_effort` returns `conflicting_template_option`.
 
@@ -612,7 +612,7 @@ wire response contains typed `output` Items.
 | `temperature` | finite number in `[0,2]` |
 | `top_p` | finite number in `[0,1]` |
 | `metadata` | at most 16 string pairs; keys at most 64 characters and values at most 512 |
-| `reasoning.effort` | `none` disables thinking. On graded Qwen templates, `minimal`/`low` map to `low`, `medium` to `medium`, and `high`/`xhigh`/`max` to `xhigh`. On toggle-only templates, every non-`none` value enables thinking without a graded budget. |
+| `reasoning.effort` | `none` disables thinking. On graded Qwen templates, `minimal`/`low` map to `low`, `medium` to `medium`, `xhigh`/`max` to `xhigh`, and `high` to native `high` where available (otherwise `xhigh`). Unsupported levels return HTTP 400. On toggle-only templates, every non-`none` value enables thinking without a graded budget. |
 | `reasoning.summary` | optional `auto`, `concise`, `detailed`, or null; accepted/echoed as a client preference. Local Qwen emits raw `reasoning_text` with an empty summary, without a separate summarization pass. |
 | `chat_template_kwargs.preserve_thinking` | optional boolean controlling whether closed-turn reasoning remains in reconstructed prompts |
 | `preserve_thinking` | top-level alias for the same option; conflicting values are rejected |
@@ -753,7 +753,10 @@ Malformed tool markup is flushed back as ordinary text without losing bytes.
 The shared Chat/Responses/Anthropic tool parser recognizes `<tool_call>` followed by a
 `<function=...>` header, rather than bare tag mentions in prose. Parameter values can contain
 literal tag strings and complete nested call examples; their original values are retained.
-A parameter terminator must lead to another parameter or the function/call closing pair.
+A parameter terminator normally leads to another parameter or the function/call closing pair.
+For a final top-level call with a complete parameter, the parser also accepts a terminal
+`</invoke>` in place of that pair, optionally followed by `</tool_call>` and whitespace.
+It never infers a missing parameter terminator or strips a stray `</think>` to recover a call.
 This unescaped format remains ambiguous if literal data exactly reproduces those boundaries.
 Truncated calls or ordinary text after the tool-call suffix fall back to the complete raw text;
 streamed and non-streamed content agree, including prose that quotes a tag before a real call.
@@ -838,7 +841,7 @@ uses the server default.
 
 Anthropic `output_config.effort` accepts the protocol values `low`, `medium`, `high`, `xhigh`, and
 `max`. The value is then checked against the loaded chat template in the same way as the OpenAI
-endpoints; the registered effort-capable template exposes `low`, `medium`, and `xhigh`. Combining
+Chat Completions endpoint. Combining
 an effort with `thinking.type: "disabled"` is rejected as contradictory.
 
 Anthropic's `model` field is treated as a response label and does not select the loaded artifact.
@@ -892,6 +895,7 @@ curl http://127.0.0.1:8080/v1/models \
 | `--pending-timeout-ms N` | maximum preparation-plus-admission wait | `30000`, or `600000` for concurrent RAM-KV |
 | `--prefill-chunk N` | text-prefill chunk | `1024` |
 | `--prefill-decode-rounds N` | experimental decode rounds between prefill steps while both phases are runnable; `1..64`; larger values favor existing streams and delay the prefilling request's first token | `1` |
+| `--prefill-decode-share N` | experimental minimum share of wall time for decode while a prefill owner and decode-ready lanes coexist, measured against the last prefill step; `0..95` percent, `0` keeps the fixed burst; the prefilling request's first token is delayed accordingly | `0` |
 | `--log-stats-interval-ms N` | aggregate throughput report interval; `0` disables it | `5000` |
 | `--device N` | CUDA device index | `0` |
 | `--tp 1\|2` | tensor-parallel width; `2` splits the model across two GPUs | `1` |
@@ -952,6 +956,13 @@ temperature/top-p/top-k/min-p/presence penalty in thinking mode and `0.7/0.80/20
 non-thinking mode. Qwen3.6-35B-A3B differs only in its thinking presence penalty, which is `1.5`.
 Frequency penalty is `0` for all registered presets. Process flags override registered values,
 request fields override process flags, and `--greedy` finally forces temperature `0`.
+
+For Qwen4 MTP, repeated text under greedy decoding can be investigated by removing
+`--greedy` and trying `--temperature 1 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0`.
+Check for client overrides, especially `temperature: 0`. This is a
+[user-reported workaround](https://github.com/tuxKOH/firefly/issues/35), with no guarantee
+against repetition. DFlash2 requires greedy decoding. If the host resets or a GPU drops
+off the bus, stop testing and check the hardware event logs before resuming.
 
 Run `./build/apps/ninfer-serve --help` for the exact option contract.
 
@@ -1019,7 +1030,11 @@ and DFlash this is the accepted committed output, not draft or rejected tokens.
 `running`, `prefilling`, `decode_ready`, and `waiting` fields are the Engine scheduler snapshot at
 the end of the interval. Fully idle zero intervals are omitted. The JSONL `throughput` event keeps
 the raw token and round deltas as well as derived rates; downstream measurement should prefer those
-raw values.
+raw values. `decode_ms` is the executor's mean wall time per decode round in the interval and
+`unit_ms` the part spent inside the Program's decode unit (launch, GPU work and the wait for its
+result); their difference is the executor's own per-row and boundary work. The JSONL `throughput`
+event carries them as `decode_batch.ms_per_round.wall` and `.unit`, `null` in intervals without
+decode rounds.
 
 ## Execution behavior
 
@@ -1047,6 +1062,12 @@ compact decode rounds between bounded prefill steps. The default `1` retains alt
 larger values favor existing streams and increase the prefilling request's TTFT. Each round
 still includes every decode-ready lane and processes completion/cancellation at its boundary.
 With one active request, or when only one phase is runnable, this option has no effect.
+
+`--prefill-decode-share N` (`1..95`) replaces the fixed burst with measured time: after each
+prefill step of duration `T`, decode rounds continue until they have used `N/(100-N) * T`, so
+the prefilling request's prefill takes about `100/(100-N)` times its GPU time in wall clock
+while other streams decode. `--prefill-decode-rounds` remains the minimum burst per step. The
+policy only chooses between the two existing GPU units and changes no kernel or output.
 
 Input memory is bounded by the outstanding-request count and the per-request
 `--max-request-mib` limit. Media requests additionally share one preparation permit, so a waiting

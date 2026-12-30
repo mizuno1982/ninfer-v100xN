@@ -247,6 +247,8 @@ std::string_view resolve_reasoning_instructions(ChatTemplateSemantics semantics,
         return kLowReasoningInstructions;
     case ReasoningEffort::Medium:
         return {};
+    case ReasoningEffort::High:
+        throw std::invalid_argument("this template does not support high reasoning effort");
     case ReasoningEffort::XHigh:
         return kXHighReasoningInstructions;
     }
