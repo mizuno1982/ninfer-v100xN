@@ -1,5 +1,5 @@
 # ============================================================================
-# ninfer v0.4.2 × Qwen4-35B-A3B MTP 1208（FC32）— 常备编排（standby）
+# ninfer v0.5.0 × Qwen4-35B-A3B MTP 1208（FC32）— 常备编排（standby）
 # 目录：/data/docker-compose/ninfer-1208-standby
 #
 # 用途：平时偶尔切过去用。与现网 ninfer-all-qwen4 **互斥**（两块 V100 显存
@@ -37,7 +37,7 @@ name: ninfer-1208-standby
 
 services:
   ninfer:
-    image: ${NINFER_IMAGE:-ghcr.io/mizuno1982/ninfer-v100xn:v0.4.2}
+    image: ${NINFER_IMAGE:-ghcr.io/mizuno1982/ninfer-v100xn:v0.5.0}
     container_name: ninfer-1208-standby
     # 手工启停的备用件：永不自动启动（主机重启时让位给现网）
     restart: "no"

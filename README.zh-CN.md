@@ -4,7 +4,7 @@
 
 [English](README.md) · [GUI](docs/gui.md) · [TUI](docs/tui.md) · [Docker](docs/docker.md) · [详细测评](docs/performance.md) · [HTTP API](docs/serving.md)
 
-## 最新版本 · [v0.4.2](https://github.com/tuxKOH/ninfer-v100xN/releases/tag/v0.4.2) · fly、Qwen4 MTP 1208 与双卡支持
+## 最新版本 · [v0.5.0](https://github.com/mizuno1982/ninfer-v100xN/releases/tag/v0.5.0) · 同步上游：Qwen4 `reasoning_effort: high`、tool-call `</invoke>` 修复、SM70 宽 prefill score 查询
 
 [35B 推荐配置](docs/qwen4-release.md)支持双卡和四卡。**双卡 16 GB** 默认使用 **1M 上下文、280K GPU 驻留预算和 1M 主机 KV 归档**。换页后按需检索，可能遗漏历史信息。四卡与双卡 32 GB 使用全显存 KV。WebUI 分别显示主机内存、显存驻留预算和前缀树开销。
 

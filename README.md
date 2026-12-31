@@ -4,7 +4,7 @@
 
 [中文](README.zh-CN.md) · [GUI](docs/gui.md) · [TUI](docs/tui.md) · [Docker](docs/docker.md) · [Detailed measurements](docs/performance.md) · [HTTP API](docs/serving.md)
 
-## Latest · [v0.4.2](https://github.com/tuxKOH/ninfer-v100xN/releases/tag/v0.4.2) · fly, Qwen4 MTP 1208 and dual V100 support
+## Latest · [v0.5.0](https://github.com/mizuno1982/ninfer-v100xN/releases/tag/v0.5.0) · upstream sync: Qwen4 `reasoning_effort: high`, tool-call `</invoke>` recovery, SM70 wide prefill score queries
 
 [Choose a 35B preset](docs/qwen4-release.md) for two or four V100s. On **2 × 16 GB**, the default keeps a **1M logical context** with a **280K GPU resident budget** and a **1M host KV archive**. Retrieval after eviction is approximate. TP4 and 2 × 32 GB use complete GPU KV. The WebUI separates host memory, GPU residency and prefix history.
 

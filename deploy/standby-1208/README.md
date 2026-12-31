@@ -1,12 +1,12 @@
 # ninfer-1208-standby —— 1208 制品常备编排
 
 **一句话**：现网（`ninfer-all-Qwen4`，v3/IQ4_XS，384K/4 槽）之外，另备一套
-**v0.4.2 + Qwen4-35B-A3B MTP 1208（FC32）+ 官方 1M RAM-KV preset**，
+**v0.5.0 + Qwen4-35B-A3B MTP 1208（FC32）+ 官方 1M RAM-KV preset**，
 平时偶尔切过去用；两套**互斥**（两块 V100 装不下两套权重）。
 
 - 目录：`/data/docker-compose/ninfer-1208-standby`
-- 镜像：`ninfer-v100xn:0.4.2-slim`（源码构建，2.24 GB；2026-12-25 从 `ninfer-v100:0.4.2` 切换而来，
-  带版本横幅、内置 web monitor、TP2 并发门禁已解除；RAM-KV 代码与 v0.4.2 发布点一致，1M 能力不变）
+- 镜像：`ghcr.io/mizuno1982/ninfer-v100xn:v0.5.0`（2.37 GB；v0.5.0 tag 构建，
+  带版本横幅、内置 web monitor、TP2 并发门禁已解除；RAM-KV 代码与 v0.5.0 发布点一致，1M 能力不变）
 - 端口：**8080**（**与现网同端口** —— 两套互斥，同一时刻只跑一个，客户端地址不用改）
 - 容器名：`ninfer-1208-standby`；compose project：`ninfer-1208-standby`
 - 工件：`/data/models/Ninfer/tuxjhtd/Qwen4-35B-A3B-NVFP4-NInfer/model-w8-fc32-mtp1208.ninfer`
@@ -106,7 +106,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
    ctx 调到 512K / 256K 同样被拒（退出码 1），与上下文大小无关。
    在途 1 + 排队 16 = 17 个请求，第 18 个立刻 429 `server_overloaded`。
    **要用并发，请留在现网**（现网 v3 的 Qwen4 支持 `--max-concurrency 4`）。
-   （2026-12-25：源码已解除该门禁，standby 也已切到解除后的 `ninfer-v100xn:0.4.2-slim`；
+   （2026-12-25：源码已解除该门禁，standby 也已切到解除后的 `ghcr.io/mizuno1982/ninfer-v100xn:v0.5.0`；
    但解除后 C=2 不涨吞吐、上下文减半 ⇒ standby 仍保持 1。见 §三之三 的更新表。）
 4. **主机内存。** RAM-KV 归档预算 32 GB（`--ram-kv-budget-bytes 32000000000`），
    实际随用随涨；本机 62.7 GiB，停现网后够用。跑完 `down.sh` 会随容器一起释放。
@@ -151,7 +151,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 
 其它开关：`--vision-max-tokens`（合并后视觉 token 预算，默认 4096，超出的大图会被降采样）、
 `--media-preprocess-threads`（预处理线程，已显式设为 8）。
-⚠ 启动日志里的 `media-workers=0` 是**启动期静态统计，不反映这个值**（v0.4.2 与现网 v3 的日志口径不同），
+⚠ 启动日志里的 `media-workers=0` 是**启动期静态统计，不反映这个值**（v0.5.0 与现网 v3 的日志口径不同），
 **别拿它判断视觉是否开启**——判断方法：看容器 args 里有 `--vision`，或直接发一张图看 HTTP 200。
 外部 captioner 方案：`--vision-api-base-url URL --vision-api-model ID [--vision-api-key KEY]`
 （把看图交给外部 OpenAI 兼容 VLM，本机没有外网 VLM 时用不了）。
@@ -173,7 +173,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 ### 2026-12-25 更新：门禁已解除（C=2 能跑，但不涨吞吐）
 
 `ninfer-v100xN` 源码已把这条门禁从「并发>1 必须 TP4」改为「**TP2/TP4 文本 + 纯 GPU KV** 可并发」；TP1、Vision、RAM-KV 仍是单请求。
-**本 standby 现役镜像 `ninfer-v100xn:0.4.2-slim` 已带解除后的门禁**（2026-12-25 切换）；
+**本 standby 现役镜像 `ghcr.io/mizuno1982/ninfer-v100xn:v0.5.0` 已带解除后的门禁**（2026-12-25 切换）；
    但 standby 配置是 C=1 + RAM-KV 1M，且解除后 C=2 不涨吞吐、上下文减半 ⇒ 结论不变，仍保持 1。
 
 | 问题 | 答案（2026-12-25 两张 V100 实测） |

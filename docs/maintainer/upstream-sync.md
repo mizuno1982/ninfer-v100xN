@@ -52,7 +52,7 @@ scripts/publish-image.sh  # build the runtime image and push it to ghcr
 The ghcr repository is `ghcr.io/mizuno1982/ninfer-v100xn` — **all lowercase**. Docker
 rejects a repository name with an uppercase character before any upload happens.
 
-Two tags are published from one image: the version tag (`v0.4.2`) and the floating
+Two tags are published from one image: the version tag (`v0.5.0`) and the floating
 `sm70` tag.
 
 `docker push` of this image fails on large blobs with `timeout awaiting response

@@ -1,6 +1,6 @@
 services:
   ninfer:
-    image: ${NINFER_IMAGE:-ninfer-v100:0.4.2}
+    image: ${NINFER_IMAGE:-ninfer-v100:0.5.0}
     build:
       context: .
       args:
