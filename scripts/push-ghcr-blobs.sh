@@ -31,22 +31,37 @@ CONFIG="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
 [ -f "$CONFIG" ] || { echo "error: no $CONFIG; run docker login ghcr.io first" >&2; exit 1; }
 
 # Exchange the stored basic auth for a push-scoped registry token.
+# The docker config stores the credentials as one base64 "user:password" blob
+# under `auth`, and curl's -u wants that pair in plain text. Passing the
+# base64 through makes curl read it as a user name with no password, so it
+# prompts for one and the token request never carries credentials.
 AUTH=$(python3 - "$CONFIG" <<'PY'
 import base64, json, sys
 cfg = json.load(open(sys.argv[1]))
 entry = cfg.get("auths", {}).get("ghcr.io", {})
 auth = entry.get("auth")
 if auth:
-    print(auth)
+    try:
+        print(base64.b64decode(auth).decode("utf-8").rstrip("\n"))
+    except Exception:
+        print(auth)
 else:
     print("%s:%s" % (entry.get("username", ""), entry.get("password", "")))
 PY
 )
 [ -n "$AUTH" ] || { echo "error: no ghcr.io credentials in $CONFIG" >&2; exit 1; }
-TOKEN=$(curl -sS -u "$AUTH" \
-  "https://ghcr.io/token?scope=repository:${REPO}:pull,push&service=ghcr.io" \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-[ -n "$TOKEN" ] || { echo "error: could not get a ghcr token" >&2; exit 1; }
+case "$AUTH" in
+  *:*) ;;
+  *) echo "error: ghcr.io credentials in $CONFIG are not a user:password pair" >&2; exit 1 ;;
+esac
+TOKEN_RESPONSE=$(curl -sS --max-time 60 -u "$AUTH" \
+  "https://ghcr.io/token?scope=repository:${REPO}:pull,push&service=ghcr.io")
+TOKEN=$(printf '%s' "$TOKEN_RESPONSE" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin).get("token",""))' 2>/dev/null)
+[ -n "$TOKEN" ] || {
+  echo "error: could not get a ghcr token: ${TOKEN_RESPONSE:0:200}" >&2
+  exit 1
+}
 
 blob_exists() {
   curl -sS -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $TOKEN" \
